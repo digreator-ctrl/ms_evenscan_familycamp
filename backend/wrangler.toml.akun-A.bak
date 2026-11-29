@@ -1,0 +1,17 @@
+name = "ms-evenscan-familycamp-api"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+account_id = "d36c92886485e286195dee9406901c37"
+
+[vars]
+ENVIRONMENT = "production"
+PESERTA_BASE_URL = "https://ms-evenscan-familycamp-peserta.pages.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "evenscan-familycamp-db"
+database_id = "b315787f-a996-4e90-a648-427e23b93607"
+
+[[r2_buckets]]
+binding = "STORAGE"
+bucket_name = "evenscan-familycamp-files"

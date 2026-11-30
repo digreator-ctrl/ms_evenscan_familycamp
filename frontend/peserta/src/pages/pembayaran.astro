@@ -102,16 +102,16 @@ import Layout from '../layouts/Layout.astro';
             </h4>
             <ul class="text-[11px] text-amber-900 space-y-1.5 leading-relaxed">
               <li class="flex items-start justify-between gap-2">
-                <span>• Anak usia <b>1 - 5 tahun</b></span>
-                <span class="font-black text-emerald-700 whitespace-nowrap">GRATIS</span>
+                <span>• Anak usia <b>0 - 5 tahun</b></span>
+                <span id="txtTarifBalita" class="font-black text-emerald-700 whitespace-nowrap">GRATIS</span>
               </li>
               <li class="flex items-start justify-between gap-2">
                 <span>• Anak usia <b>6 - 10 tahun</b></span>
-                <span class="font-black text-amber-800 whitespace-nowrap">Rp 100.000</span>
+                <span id="txtTarifAnak" class="font-black text-amber-800 whitespace-nowrap">Rp 100.000</span>
               </li>
               <li class="flex items-start justify-between gap-2">
                 <span>• Usia <b>11 tahun ke atas / Dewasa</b></span>
-                <span class="font-black text-slate-900 whitespace-nowrap">Rp 200.000</span>
+                <span id="txtTarifDewasa" class="font-black text-slate-900 whitespace-nowrap">Rp 200.000</span>
               </li>
             </ul>
           </div>
@@ -329,7 +329,25 @@ import Layout from '../layouts/Layout.astro';
     }
 
     function renderData(data: any, token: string) {
-      const { grup, anggota, addons, bank_info } = data;
+      const { grup, anggota, addons, bank_info, tarif_info } = data;
+      const tarif = {
+        harga_balita: Number(tarif_info?.harga_balita ?? 0),
+        harga_anak: Number(tarif_info?.harga_anak ?? 100000),
+        harga_per_orang: Number(tarif_info?.harga_per_orang ?? 200000),
+      };
+
+      const elTarifBalita = document.getElementById('txtTarifBalita');
+      const elTarifAnak = document.getElementById('txtTarifAnak');
+      const elTarifDewasa = document.getElementById('txtTarifDewasa');
+      if (elTarifBalita) {
+        elTarifBalita.textContent = tarif.harga_balita <= 0 ? 'GRATIS' : `Rp ${tarif.harga_balita.toLocaleString('id-ID')}`;
+      }
+      if (elTarifAnak) {
+        elTarifAnak.textContent = tarif.harga_anak <= 0 ? 'GRATIS' : `Rp ${tarif.harga_anak.toLocaleString('id-ID')}`;
+      }
+      if (elTarifDewasa) {
+        elTarifDewasa.textContent = `Rp ${tarif.harga_per_orang.toLocaleString('id-ID')}`;
+      }
 
       // 1. Render Status Header Banner
       const statusBanner = document.getElementById('statusBanner');
@@ -471,8 +489,9 @@ _Panitia {nama_acara}_`;
                 ${(() => {
                   const u = a.usia != null ? Number(a.usia) : null;
                   if (isGratis) return 'Rp 0';
-                  if (u !== null && u >= 6 && u <= 10) return 'Rp 100.000';
-                  return 'Rp 200.000';
+                  if (u !== null && u <= 5) return `Rp ${tarif.harga_balita.toLocaleString('id-ID')}`;
+                  if (u !== null && u >= 6 && u <= 10) return `Rp ${tarif.harga_anak.toLocaleString('id-ID')}`;
+                  return `Rp ${tarif.harga_per_orang.toLocaleString('id-ID')}`;
                 })()}
               </td>
             </tr>

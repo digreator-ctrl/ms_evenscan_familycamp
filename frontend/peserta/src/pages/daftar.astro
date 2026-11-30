@@ -445,13 +445,13 @@ import { LIST_PROVINSI } from "../data/wilayah";
               </span>
               <ul class="text-[11px] text-emerald-900 space-y-1 leading-relaxed">
                 <li>
-                  • <b>Anak Usia 1 - 5 Tahun:</b>{" "}
-                  <span class="font-bold text-emerald-700">GRATIS</span> (tidak
-                  dikenakan biaya &amp; tidak mendapatkan fasilitas).
+                  • <b>Anak Usia 0 - 5 Tahun:</b>{" "}
+                  <span id="tarifBalitaStep2" class="font-bold text-emerald-700">GRATIS</span>
+                  <span id="tarifBalitaKetStep2"> (tidak dikenakan biaya &amp; tidak mendapatkan fasilitas).</span>
                 </li>
                 <li>
                   • <b>Anak Usia 6 - 10 Tahun:</b>{" "}
-                  <span class="font-bold text-slate-900">
+                  <span id="tarifAnakStep2" class="font-bold text-slate-900">
                     Rp 100.000 / anak
                   </span>{" "}
                   (tetap mendapatkan fasilitas sebagaimana peserta pada
@@ -459,7 +459,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
                 </li>
                 <li>
                   • <b>Usia 11 Tahun ke Atas / Dewasa:</b>{" "}
-                  <span class="font-bold text-slate-900">
+                  <span id="tarifDewasaStep2" class="font-bold text-slate-900">
                     Rp 200.000 / orang
                   </span>{" "}
                   (fasilitas paket lengkap).
@@ -877,9 +877,9 @@ import { LIST_PROVINSI } from "../data/wilayah";
             <ul class="text-[11px] text-amber-900 space-y-1.5 leading-relaxed">
               <li class="flex items-start justify-between gap-2">
                 <span>
-                  • Anak usia <b>1 - 5 tahun</b>
+                  • Anak usia <b>0 - 5 tahun</b>
                 </span>
-                <span class="font-black text-emerald-700 whitespace-nowrap">
+                <span id="tarifBalitaStep4" class="font-black text-emerald-700 whitespace-nowrap">
                   GRATIS
                 </span>
               </li>
@@ -887,7 +887,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
                 <span>
                   • Anak usia <b>6 - 10 tahun</b>
                 </span>
-                <span class="font-black text-amber-800 whitespace-nowrap">
+                <span id="tarifAnakStep4" class="font-black text-amber-800 whitespace-nowrap">
                   Rp 100.000
                 </span>
               </li>
@@ -895,7 +895,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
                 <span>
                   • Usia <b>11 tahun ke atas / Dewasa</b>
                 </span>
-                <span class="font-black text-slate-900 whitespace-nowrap">
+                <span id="tarifDewasaStep4" class="font-black text-slate-900 whitespace-nowrap">
                   Rp 200.000
                 </span>
               </li>
@@ -908,6 +908,12 @@ import { LIST_PROVINSI } from "../data/wilayah";
               <span>🏦</span>
               <span>Metode Pembayaran: Transfer Bank</span>
             </h3>
+            <div id="bankInfoStep4" class="p-3.5 rounded-xl bg-white border border-primary-200/80 space-y-1">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Rekening Tujuan Transfer</p>
+              <p id="txtStep4Bank" class="text-xs font-extrabold text-primary-900">BCA Syariah</p>
+              <p id="txtStep4Rek" class="text-sm font-mono font-black text-slate-900">0680909090</p>
+              <p id="txtStep4AtasNama" class="text-[11px] text-slate-600">a.n. Yayasan Muslim Scene Official</p>
+            </div>
             <ul class="space-y-1.5 text-primary-900/90 list-disc pl-5 leading-relaxed">
               <li>
                 Klik <b>Proses Pendaftaran</b> — pendaftaran tersimpan dan
@@ -980,6 +986,72 @@ import { LIST_PROVINSI } from "../data/wilayah";
     }
 
     let currentStep = 1;
+
+    let TARIF_PESERTA = {
+      harga_balita: 0,
+      harga_anak: 100000,
+      harga_per_orang: 200000,
+    };
+
+    let BANK_INFO_AKTIF: {
+      bank: string;
+      nomor_rekening: string;
+      atas_nama: string;
+    } | null = {
+      bank: "BCA Syariah",
+      nomor_rekening: "0680909090",
+      atas_nama: "Yayasan Muslim Scene Official",
+    };
+
+    function syncDynamicTarifAndBankUI() {
+      const fmtTarif = (n: number, suffix = "") =>
+        n <= 0 ? "GRATIS" : `Rp ${n.toLocaleString("id-ID")}${suffix}`;
+
+      const b2 = document.getElementById("tarifBalitaStep2");
+      const b2Ket = document.getElementById("tarifBalitaKetStep2");
+      const a2 = document.getElementById("tarifAnakStep2");
+      const d2 = document.getElementById("tarifDewasaStep2");
+      if (b2) {
+        b2.textContent = fmtTarif(TARIF_PESERTA.harga_balita, " / anak");
+        b2.className = TARIF_PESERTA.harga_balita <= 0 ? "font-bold text-emerald-700" : "font-bold text-slate-900";
+      }
+      if (b2Ket) {
+        b2Ket.textContent =
+          TARIF_PESERTA.harga_balita <= 0
+            ? " (tidak dikenakan biaya & tidak mendapatkan fasilitas)."
+            : " (mendapatkan fasilitas sesuai ketentuan).";
+      }
+      if (a2) a2.textContent = fmtTarif(TARIF_PESERTA.harga_anak, " / anak");
+      if (d2) d2.textContent = fmtTarif(TARIF_PESERTA.harga_per_orang, " / orang");
+
+      const b4 = document.getElementById("tarifBalitaStep4");
+      const a4 = document.getElementById("tarifAnakStep4");
+      const d4 = document.getElementById("tarifDewasaStep4");
+      if (b4) {
+        b4.textContent = fmtTarif(TARIF_PESERTA.harga_balita);
+        b4.className = `font-black whitespace-nowrap ${TARIF_PESERTA.harga_balita <= 0 ? "text-emerald-700" : "text-slate-900"}`;
+      }
+      if (a4) a4.textContent = fmtTarif(TARIF_PESERTA.harga_anak);
+      if (d4) d4.textContent = fmtTarif(TARIF_PESERTA.harga_per_orang);
+
+      const bankBox = document.getElementById("bankInfoStep4");
+      const elBank = document.getElementById("txtStep4Bank");
+      const elRek = document.getElementById("txtStep4Rek");
+      const elAn = document.getElementById("txtStep4AtasNama");
+      if (bankBox && elBank && elRek && elAn) {
+        if (BANK_INFO_AKTIF) {
+          elBank.textContent = BANK_INFO_AKTIF.bank;
+          elRek.textContent = BANK_INFO_AKTIF.nomor_rekening;
+          elAn.textContent = `a.n. ${BANK_INFO_AKTIF.atas_nama}`;
+        } else {
+          elBank.textContent = "Rekening belum diaktifkan";
+          elRek.textContent = "-";
+          elAn.textContent = "Silakan hubungi panitia untuk info transfer.";
+        }
+      }
+
+      updateStep3Summary();
+    }
 
     // Katalog paket & satuan diisi dari API admin (fallback bawaan bila API gagal).
     let PAKET_BUNDLES: PaketBundleItem[] = [
@@ -1316,6 +1388,17 @@ import { LIST_PROVINSI } from "../data/wilayah";
           if (form) form.classList.add("hidden");
           if (wizard) wizard.classList.add("hidden");
         }
+        if (config?.tarif) {
+          TARIF_PESERTA = {
+            harga_balita: Number(config.tarif.harga_balita ?? 0),
+            harga_anak: Number(config.tarif.harga_anak ?? 100000),
+            harga_per_orang: Number(config.tarif.harga_per_orang ?? 200000),
+          };
+        }
+        if (config && "bank_info" in config) {
+          BANK_INFO_AKTIF = config.bank_info || null;
+        }
+        syncDynamicTarifAndBankUI();
       } catch (err) {}
     }
 
@@ -2495,6 +2578,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
     function hitungRincianBiayaWajib() {
       let dewasaCount = 0;
       let anakCount = 0;
+      let balitaBerbayarCount = 0;
       let balitaGratisCount = 0;
       let subtotalWajib = 0;
 
@@ -2505,21 +2589,26 @@ import { LIST_PROVINSI } from "../data/wilayah";
             : null;
         if (u === null || u >= 11) {
           dewasaCount++;
-          subtotalWajib += 200000;
+          subtotalWajib += TARIF_PESERTA.harga_per_orang;
         } else if (u >= 6 && u <= 10) {
           anakCount++;
-          subtotalWajib += 100000;
+          subtotalWajib += TARIF_PESERTA.harga_anak;
         } else {
-          // u <= 5 th (1-5 th): gratis tanpa fasilitas
-          balitaGratisCount++;
+          if (TARIF_PESERTA.harga_balita > 0) {
+            balitaBerbayarCount++;
+            subtotalWajib += TARIF_PESERTA.harga_balita;
+          } else {
+            balitaGratisCount++;
+          }
         }
       }
 
       return {
         dewasaCount,
         anakCount,
+        balitaBerbayarCount,
         balitaGratisCount,
-        totalBerbayar: dewasaCount + anakCount,
+        totalBerbayar: dewasaCount + anakCount + balitaBerbayarCount,
         subtotalWajib,
       };
     }
@@ -2537,6 +2626,8 @@ import { LIST_PROVINSI } from "../data/wilayah";
         if (rincian.dewasaCount > 0)
           parts.push(`${rincian.dewasaCount} Dewasa`);
         if (rincian.anakCount > 0) parts.push(`${rincian.anakCount} Anak`);
+        if (rincian.balitaBerbayarCount > 0)
+          parts.push(`${rincian.balitaBerbayarCount} Balita`);
         if (rincian.balitaGratisCount > 0)
           parts.push(`${rincian.balitaGratisCount} Balita (Gratis)`);
         txtBadge.textContent =
@@ -2628,15 +2719,16 @@ import { LIST_PROVINSI } from "../data/wilayah";
               a.usia !== null && a.usia !== undefined && !isNaN(Number(a.usia))
                 ? Number(a.usia)
                 : null;
-            let statusBiayaText = "Rp 200.000";
+            let nominalAnggota = TARIF_PESERTA.harga_per_orang;
             let statusBiayaClass = "text-slate-700";
             if (u !== null && u <= 5) {
-              statusBiayaText = "Rp 0";
-              statusBiayaClass = "text-emerald-600";
+              nominalAnggota = TARIF_PESERTA.harga_balita;
+              statusBiayaClass = nominalAnggota <= 0 ? "text-emerald-600" : "text-slate-700";
             } else if (u !== null && u >= 6 && u <= 10) {
-              statusBiayaText = "Rp 100.000";
-              statusBiayaClass = "text-amber-700";
+              nominalAnggota = TARIF_PESERTA.harga_anak;
+              statusBiayaClass = nominalAnggota <= 0 ? "text-emerald-600" : "text-amber-700";
             }
+            const statusBiayaText = `Rp ${nominalAnggota.toLocaleString("id-ID")}`;
             const customDomisili =
               a.beda_domisili && a.kota && a.provinsi
                 ? `📍 Asal: ${a.kota}, ${a.provinsi}`

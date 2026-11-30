@@ -12,6 +12,7 @@
 
 export const BIAYA_PER_ORANG_DEFAULT = 200000;
 export const BIAYA_ANAK_DEFAULT = 100000;
+export const BIAYA_BALITA_DEFAULT = 0;
 
 export const KATEGORI_USIA = [
   { id: 'balita', label: 'Balita (1-5 th)', min: 0, max: 5 },
@@ -67,10 +68,12 @@ export function dapatJatahMakan(usia: number | null | undefined, makanDicover?: 
 export function hitungBiayaWajib(
   anggota: { usia: number | null | undefined; makan_dicover?: boolean | number }[],
   hargaPerOrang: number = BIAYA_PER_ORANG_DEFAULT,
-  hargaAnak: number = BIAYA_ANAK_DEFAULT
+  hargaAnak: number = BIAYA_ANAK_DEFAULT,
+  hargaBalita: number = BIAYA_BALITA_DEFAULT
 ) {
   let jumlahBerbayarDewasa = 0;
   let jumlahBerbayarAnak = 0;
+  let jumlahBerbayarBalita = 0;
   let jumlahGratis = 0;
   let jumlahMakanDicover = 0;
   let totalBiayaWajib = 0;
@@ -78,14 +81,25 @@ export function hitungBiayaWajib(
   for (const a of anggota) {
     const n = a.usia === null || a.usia === undefined || isNaN(Number(a.usia)) ? null : Number(a.usia);
     if (n === null || n >= 11) {
-      jumlahBerbayarDewasa++;
-      totalBiayaWajib += hargaPerOrang;
+      if (hargaPerOrang > 0) {
+        jumlahBerbayarDewasa++;
+        totalBiayaWajib += hargaPerOrang;
+      } else {
+        jumlahGratis++;
+      }
     } else if (n >= 6 && n <= 10) {
-      jumlahBerbayarAnak++;
-      totalBiayaWajib += hargaAnak;
+      if (hargaAnak > 0) {
+        jumlahBerbayarAnak++;
+        totalBiayaWajib += hargaAnak;
+      } else {
+        jumlahGratis++;
+      }
     } else {
-      // Usia <= 5 tahun
-      if (a.makan_dicover) {
+      // Usia 0-5 tahun
+      if (hargaBalita > 0) {
+        jumlahBerbayarBalita++;
+        totalBiayaWajib += hargaBalita;
+      } else if (a.makan_dicover) {
         jumlahMakanDicover++;
         totalBiayaWajib += hargaAnak;
       } else {
@@ -95,11 +109,13 @@ export function hitungBiayaWajib(
   }
 
   return {
+    harga_balita: hargaBalita,
     harga_per_orang: hargaPerOrang,
     harga_anak: hargaAnak,
     jumlah_berbayar_dewasa: jumlahBerbayarDewasa,
     jumlah_berbayar_anak: jumlahBerbayarAnak,
-    jumlah_berbayar: jumlahBerbayarDewasa + jumlahBerbayarAnak + jumlahMakanDicover,
+    jumlah_berbayar_balita: jumlahBerbayarBalita,
+    jumlah_berbayar: jumlahBerbayarDewasa + jumlahBerbayarAnak + jumlahBerbayarBalita + jumlahMakanDicover,
     jumlah_gratis: jumlahGratis,
     jumlah_makan_dicover: jumlahMakanDicover,
     biaya_wajib: totalBiayaWajib,

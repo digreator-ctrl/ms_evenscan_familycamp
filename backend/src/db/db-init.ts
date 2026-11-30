@@ -203,6 +203,17 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
       `),
+      // 12. Daftar rekening tujuan pembayaran (hanya 1 aktif dalam satu waktu)
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS rekening_tujuan (
+          id TEXT PRIMARY KEY,
+          bank TEXT NOT NULL,
+          nomor_rekening TEXT NOT NULL,
+          atas_nama TEXT NOT NULL,
+          aktif INTEGER NOT NULL DEFAULT 0,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `),
     ]);
 
     // Create indexes (batch doesn't support multiple statements per prepare)
@@ -400,15 +411,43 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
       console.warn('[DB] Seed addon items error:', addonErr);
     }
 
-    // Seed awal rekening bank (hanya jika belum diatur admin)
+    // Seed awal rekening bank & tarif usia (hanya jika belum diatur admin)
     await db.batch([
       db.prepare(`INSERT OR IGNORE INTO app_settings (key, value) VALUES ('rekening_bank', 'BCA Syariah')`),
       db.prepare(`INSERT OR IGNORE INTO app_settings (key, value) VALUES ('rekening_nomor', '0680909090')`),
       db.prepare(`INSERT OR IGNORE INTO app_settings (key, value) VALUES ('rekening_atas_nama', 'Yayasan Muslim Scene Official')`),
       db.prepare(`INSERT OR IGNORE INTO app_settings (key, value) VALUES ('kontak_panitia_wa', '081234567890')`),
+      db.prepare(`INSERT OR IGNORE INTO app_settings (key, value) VALUES ('harga_balita', '0')`),
+      db.prepare(`INSERT OR IGNORE INTO app_settings (key, value) VALUES ('harga_anak', '100000')`),
       db.prepare(`INSERT OR IGNORE INTO app_settings (key, value) VALUES ('harga_per_orang', '200000')`),
       db.prepare(`INSERT OR IGNORE INTO app_settings (key, value) VALUES ('nama_acara', 'Family Camp')`),
     ]);
+
+    // Migrasi awal: jika tabel rekening_tujuan masih kosong, ambil dari app_settings sebagai rekening aktif pertama
+    try {
+      const rekCount = await db
+        .prepare(`SELECT COUNT(*) as total FROM rekening_tujuan`)
+        .first<{ total: number }>();
+      if ((rekCount?.total || 0) === 0) {
+        const rekSettings = await db
+          .prepare(`SELECT key, value FROM app_settings WHERE key IN ('rekening_bank', 'rekening_nomor', 'rekening_atas_nama')`)
+          .all<{ key: string; value: string }>();
+        const sMap = new Map((rekSettings.results || []).map((r) => [r.key, r.value]));
+        await db
+          .prepare(
+            `INSERT INTO rekening_tujuan (id, bank, nomor_rekening, atas_nama, aktif)
+             VALUES ('rek_default', ?, ?, ?, 1)`
+          )
+          .bind(
+            sMap.get('rekening_bank') || 'BCA Syariah',
+            sMap.get('rekening_nomor') || '0680909090',
+            sMap.get('rekening_atas_nama') || 'Yayasan Muslim Scene Official'
+          )
+          .run();
+      }
+    } catch (rekErr) {
+      console.warn('[DB] Seed rekening tujuan dilewati:', rekErr);
+    }
 
     // Seed awal dompet kas
     await db.batch([

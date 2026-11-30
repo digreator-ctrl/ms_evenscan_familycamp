@@ -7,6 +7,7 @@ import { getPhoneVariants } from '../services/wa-link';
 import {
   BIAYA_PER_ORANG_DEFAULT,
   BIAYA_ANAK_DEFAULT,
+  BIAYA_BALITA_DEFAULT,
   formatNomorPeserta,
   ambilNomorUrutGrup,
   hitungBiayaWajib,
@@ -21,6 +22,62 @@ type Bindings = {
 };
 
 export const pesertaRoutes = new Hono<{ Bindings: Bindings }>();
+
+async function getTarifSettings(db: D1Database) {
+  const res = await db
+    .prepare(`SELECT key, value FROM app_settings WHERE key IN ('harga_balita', 'harga_anak', 'harga_per_orang')`)
+    .all<{ key: string; value: string }>();
+  const map = new Map((res.results || []).map((r) => [r.key, r.value]));
+
+  const parseHarga = (raw: string | undefined, fallback: number, allowZero: boolean) => {
+    const n = parseInt(raw || '', 10);
+    if (isNaN(n)) return fallback;
+    if (allowZero ? n >= 0 : n > 0) return n;
+    return fallback;
+  };
+
+  return {
+    harga_balita: parseHarga(map.get('harga_balita'), BIAYA_BALITA_DEFAULT, true),
+    harga_anak: parseHarga(map.get('harga_anak'), BIAYA_ANAK_DEFAULT, true),
+    harga_per_orang: parseHarga(map.get('harga_per_orang'), BIAYA_PER_ORANG_DEFAULT, false),
+  };
+}
+
+async function getActiveBankInfo(db: D1Database, settingsMap?: Map<string, string>) {
+  try {
+    const activeRek = await db
+      .prepare(`SELECT bank, nomor_rekening, atas_nama FROM rekening_tujuan WHERE aktif = 1 LIMIT 1`)
+      .first<{ bank: string; nomor_rekening: string; atas_nama: string }>();
+    if (activeRek) {
+      return {
+        bank: activeRek.bank,
+        nomor_rekening: activeRek.nomor_rekening,
+        atas_nama: activeRek.atas_nama,
+      };
+    }
+
+    // Jika tabel rekening_tujuan sudah ada isinya tapi semua dinonaktifkan, kembalikan null
+    const countRow = await db.prepare(`SELECT COUNT(*) as total FROM rekening_tujuan`).first<{ total: number }>();
+    if ((countRow?.total || 0) > 0) {
+      return null;
+    }
+  } catch {
+    /* fallback ke app_settings bila tabel rekening_tujuan belum ada */
+  }
+
+  let map = settingsMap;
+  if (!map) {
+    const res = await db
+      .prepare(`SELECT key, value FROM app_settings WHERE key IN ('rekening_bank', 'rekening_nomor', 'rekening_atas_nama')`)
+      .all<{ key: string; value: string }>();
+    map = new Map((res.results || []).map((s) => [s.key, s.value]));
+  }
+  return {
+    bank: map.get('rekening_bank') || 'BCA Syariah',
+    nomor_rekening: map.get('rekening_nomor') || '0680909090',
+    atas_nama: map.get('rekening_atas_nama') || 'Yayasan Muslim Scene Official',
+  };
+}
 
 /**
  * Membuat kode akses sederhana & mudah diingat:
@@ -56,29 +113,46 @@ async function generateKodeAkses(db: D1Database, picNama: string, picWhatsapp: s
  */
 pesertaRoutes.get('/config', async (c) => {
   const db = c.env.DB;
+  const defaultConfig = {
+    pendaftaran_buka: true,
+    kuota_status: 'Terbuka',
+    nama_acara: 'Family Camp',
+    kontak_panitia_wa: '081234567890',
+    tarif: {
+      harga_balita: BIAYA_BALITA_DEFAULT,
+      harga_anak: BIAYA_ANAK_DEFAULT,
+      harga_per_orang: BIAYA_PER_ORANG_DEFAULT,
+    },
+    bank_info: {
+      bank: 'BCA Syariah',
+      nomor_rekening: '0680909090',
+      atas_nama: 'Yayasan Muslim Scene Official',
+    },
+  };
   if (!db) {
-    return c.json({
-      pendaftaran_buka: true,
-      kuota_status: 'Terbuka',
-    });
+    return c.json(defaultConfig);
   }
 
   try {
-    const row = await db
-      .prepare(`SELECT value FROM app_settings WHERE key = 'pendaftaran_buka'`)
-      .first<{ value: string }>();
+    const settingsRes = await db
+      .prepare(`SELECT key, value FROM app_settings`)
+      .all<{ key: string; value: string }>();
+    const map = new Map((settingsRes.results || []).map((r) => [r.key, r.value]));
 
-    const pendaftaran_buka = row ? row.value === 'true' || row.value === '1' : true;
+    const openRaw = map.get('pendaftaran_buka');
+    const pendaftaran_buka = openRaw !== undefined ? openRaw === 'true' || openRaw === '1' : true;
+    const [tarif, activeBank] = await Promise.all([getTarifSettings(db), getActiveBankInfo(db, map)]);
 
     return c.json({
       pendaftaran_buka,
       kuota_status: pendaftaran_buka ? 'Terbuka' : 'Ditutup',
+      nama_acara: map.get('nama_acara') || 'Family Camp',
+      kontak_panitia_wa: map.get('kontak_panitia_wa') || '081234567890',
+      tarif,
+      bank_info: activeBank,
     });
   } catch (err) {
-    return c.json({
-      pendaftaran_buka: true,
-      kuota_status: 'Terbuka',
-    });
+    return c.json(defaultConfig);
   }
 });
 
@@ -613,24 +687,11 @@ pesertaRoutes.post('/daftar-grup', async (c) => {
     console.warn('Pengecekan duplikasi nomor WhatsApp dilewati:', err);
   }
 
-  // Harga per orang dapat diatur admin (app_settings.harga_per_orang)
-  let hargaPerOrang = BIAYA_PER_ORANG_DEFAULT;
-  try {
-    const hargaRow = await db
-      .prepare(`SELECT value FROM app_settings WHERE key = 'harga_per_orang'`)
-      .first<{ value: string }>();
-    const parsed = parseInt(hargaRow?.value || '', 10);
-    if (!isNaN(parsed) && parsed > 0) hargaPerOrang = parsed;
-  } catch (err) {}
-
-  let hargaAnak = BIAYA_ANAK_DEFAULT;
-  try {
-    const hargaAnakRow = await db
-      .prepare(`SELECT value FROM app_settings WHERE key = 'harga_anak'`)
-      .first<{ value: string }>();
-    const parsed = parseInt(hargaAnakRow?.value || '', 10);
-    if (!isNaN(parsed) && parsed > 0) hargaAnak = parsed;
-  } catch (err) {}
+  // Tarif biaya per kategori usia (dapat diatur admin di menu Pengaturan > Pembayaran & Rekening)
+  const tarif = await getTarifSettings(db);
+  const hargaPerOrang = tarif.harga_per_orang;
+  const hargaAnak = tarif.harga_anak;
+  const hargaBalita = tarif.harga_balita;
 
   const DAFTAR_PERAN_VALID = ['Ayah', 'Ibu', 'Suami', 'Istri', 'Anak', 'Kakek', 'Nenek', 'Paman', 'Bibi', 'Saudara Kandung', 'Sepupu', 'Peserta', 'Ketua Rombongan'];
 
@@ -659,9 +720,16 @@ pesertaRoutes.post('/daftar-grup', async (c) => {
   }[] = anggotaList.map((m: any, idx: number) => {
     const parsedUsia = typeof m.usia === 'number' ? m.usia : parseInt(m.usia, 10);
     const usiaNum = isNaN(parsedUsia) ? null : parsedUsia;
-    // Opsi cover panitia hanya berlaku untuk usia di bawah 6 tahun (anak 1-5 th)
-    const makanDicover = usiaNum !== null && usiaNum <= 5 && Boolean(m.makan_dicover);
-    const berbayar = isBerbayar(usiaNum, makanDicover);
+    // Opsi cover panitia hanya berlaku untuk usia 0-5 tahun bila tarif balita = 0
+    const makanDicover = usiaNum !== null && usiaNum <= 5 && hargaBalita === 0 && Boolean(m.makan_dicover);
+    let berbayar: boolean;
+    if (usiaNum !== null && usiaNum <= 5) {
+      berbayar = hargaBalita > 0 || makanDicover;
+    } else if (usiaNum !== null && usiaNum >= 6 && usiaNum <= 10) {
+      berbayar = hargaAnak > 0;
+    } else {
+      berbayar = hargaPerOrang > 0;
+    }
 
     let defaultPeran = 'Peserta';
     if (tipe === 'keluarga') {
@@ -683,7 +751,7 @@ pesertaRoutes.post('/daftar-grup', async (c) => {
       ukuran_kaos: (m.ukuran_kaos || '').trim() || null,
       catatan_medis: (m.catatan_medis || '').trim() || null,
       is_gratis: berbayar ? 0 : 1,
-      makan_dicover: makanDicover ? 1 : 0,
+      makan_dicover: hargaBalita > 0 && usiaNum !== null && usiaNum <= 5 ? 1 : makanDicover ? 1 : 0,
       provinsi: provAnggota,
       kota: kotaAnggota,
     };
@@ -692,7 +760,8 @@ pesertaRoutes.post('/daftar-grup', async (c) => {
   const ringkasanBiaya = hitungBiayaWajib(
     sanitizedAnggota.map((a) => ({ usia: a.usia, makan_dicover: a.makan_dicover })),
     hargaPerOrang,
-    hargaAnak
+    hargaAnak,
+    hargaBalita
   );
   const jumlahAnggotaBerbayar = ringkasanBiaya.jumlah_berbayar;
   const jumlahBalitaGratis = ringkasanBiaya.jumlah_gratis;
@@ -878,15 +947,21 @@ pesertaRoutes.get('/pembayaran/:token', async (c) => {
       .bind(grup.id)
       .all();
 
-    // Ambil rekening bank & kontak panitia dari app_settings
+    // Ambil rekening bank aktif, tarif, & kontak panitia
     const settingsRes = await db.prepare(`SELECT key, value FROM app_settings`).all<{ key: string; value: string }>();
     const settingsMap = new Map((settingsRes.results || []).map((s) => [s.key, s.value]));
 
+    const [activeBank, tarifInfo] = await Promise.all([
+      getActiveBankInfo(db, settingsMap),
+      getTarifSettings(db),
+    ]);
+
     const bank_info = {
-      bank: settingsMap.get('rekening_bank') || 'BCA Syariah',
-      nomor_rekening: settingsMap.get('rekening_nomor') || '0680909090',
-      atas_nama: settingsMap.get('rekening_atas_nama') || 'Yayasan Muslim Scene Official',
+      bank: activeBank?.bank || settingsMap.get('rekening_bank') || 'BCA Syariah',
+      nomor_rekening: activeBank?.nomor_rekening || settingsMap.get('rekening_nomor') || '0680909090',
+      atas_nama: activeBank?.atas_nama || settingsMap.get('rekening_atas_nama') || 'Yayasan Muslim Scene Official',
       kontak_panitia_wa: settingsMap.get('kontak_panitia_wa') || '081234567890',
+      rekening_aktif: Boolean(activeBank),
     };
 
     const namaAcara = settingsMap.get('nama_acara') || 'Family Camp';
@@ -917,6 +992,7 @@ _Panitia {nama_acara}_`;
         anggota: anggotaRes.results || [],
         addons: addonsRes.results || [],
         bank_info,
+        tarif_info: tarifInfo,
         nama_acara: namaAcara,
         wa_undangan_body: tplUndangan?.aktif ? tplUndangan.body : fallbackUndangan,
       },

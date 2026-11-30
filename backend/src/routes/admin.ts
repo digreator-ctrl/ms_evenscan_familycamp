@@ -1166,8 +1166,38 @@ const APP_SETTING_KEYS = [
   'rekening_atas_nama',
   'kontak_panitia_wa',
   'nama_acara',
+  'harga_balita',
+  'harga_anak',
   'harga_per_orang',
 ] as const;
+
+const APP_SETTING_DEFAULTS: Record<string, string> = {
+  harga_balita: '0',
+  harga_anak: '100000',
+  harga_per_orang: '200000',
+  nama_acara: 'Family Camp',
+};
+
+async function syncActiveRekeningToAppSettings(
+  db: D1Database,
+  rek: { bank: string; nomor_rekening: string; atas_nama: string }
+) {
+  const pairs: [string, string][] = [
+    ['rekening_bank', rek.bank],
+    ['rekening_nomor', rek.nomor_rekening],
+    ['rekening_atas_nama', rek.atas_nama],
+  ];
+  await db.batch(
+    pairs.map(([k, v]) =>
+      db
+        .prepare(
+          `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`
+        )
+        .bind(k, v)
+    )
+  );
+}
 
 /**
  * GET /api/admin/settings/app
@@ -1181,7 +1211,9 @@ adminRoutes.get('/settings/app', requireRole('superadmin'), async (c) => {
     const res = await db.prepare(`SELECT key, value FROM app_settings`).all<{ key: string; value: string }>();
     const map = new Map((res.results || []).map((s) => [s.key, s.value]));
     const settings: Record<string, string> = {};
-    for (const k of APP_SETTING_KEYS) settings[k] = map.get(k) ?? '';
+    for (const k of APP_SETTING_KEYS) {
+      settings[k] = map.get(k) ?? APP_SETTING_DEFAULTS[k] ?? '';
+    }
     return c.json({ data: settings });
   } catch (err: any) {
     return c.json({ error: 'Gagal memuat pengaturan: ' + err.message }, 500);
@@ -1199,10 +1231,22 @@ adminRoutes.patch('/settings/app', requireRole('superadmin'), async (c) => {
   const body = await c.req.json().catch(() => ({}));
 
   try {
+    if (body.harga_balita !== undefined) {
+      const hargaBalita = parseInt(body.harga_balita, 10);
+      if (!Number.isFinite(hargaBalita) || hargaBalita < 0) {
+        return c.json({ error: 'Harga usia 0-5 tahun harus angka 0 atau lebih' }, 400);
+      }
+    }
+    if (body.harga_anak !== undefined) {
+      const hargaAnak = parseInt(body.harga_anak, 10);
+      if (!Number.isFinite(hargaAnak) || hargaAnak < 0) {
+        return c.json({ error: 'Harga usia 6-10 tahun harus angka 0 atau lebih' }, 400);
+      }
+    }
     if (body.harga_per_orang !== undefined) {
       const harga = parseInt(body.harga_per_orang, 10);
       if (!Number.isFinite(harga) || harga <= 0) {
-        return c.json({ error: 'Harga per orang harus angka lebih dari 0' }, 400);
+        return c.json({ error: 'Harga usia 11+ tahun harus angka lebih dari 0' }, 400);
       }
     }
 
@@ -1224,6 +1268,161 @@ adminRoutes.patch('/settings/app', requireRole('superadmin'), async (c) => {
     return c.json({ success: true, message: 'Pengaturan berhasil disimpan' });
   } catch (err: any) {
     return c.json({ error: 'Gagal menyimpan pengaturan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * GET /api/admin/rekening
+ * Daftar seluruh rekening tujuan pembayaran (maksimal 1 aktif). Khusus superadmin.
+ */
+adminRoutes.get('/rekening', requireRole('superadmin'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  try {
+    const res = await db
+      .prepare(`SELECT id, bank, nomor_rekening, atas_nama, aktif, created_at FROM rekening_tujuan ORDER BY aktif DESC, created_at DESC`)
+      .all();
+    return c.json({ data: res.results || [] });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal memuat daftar rekening: ' + err.message }, 500);
+  }
+});
+
+/**
+ * POST /api/admin/rekening
+ * Menambahkan rekening tujuan baru. Jika diaktifkan, rekening lain otomatis dinonaktifkan.
+ */
+adminRoutes.post('/rekening', requireRole('superadmin'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const body = await c.req.json().catch(() => ({}));
+  const bank = String(body.bank ?? '').trim();
+  const nomorRekening = String(body.nomor_rekening ?? '').trim();
+  const atasNama = String(body.atas_nama ?? '').trim();
+
+  if (!bank || !nomorRekening || !atasNama) {
+    return c.json({ error: 'Nama bank, nomor rekening, dan atas nama wajib diisi' }, 400);
+  }
+
+  try {
+    const countRow = await db.prepare(`SELECT COUNT(*) as total FROM rekening_tujuan`).first<{ total: number }>();
+    const shouldActivate = Boolean(body.aktif) || (countRow?.total || 0) === 0;
+    const id = 'rek_' + nanoid(8);
+
+    const stmts: D1PreparedStatement[] = [];
+    if (shouldActivate) {
+      stmts.push(db.prepare(`UPDATE rekening_tujuan SET aktif = 0`));
+    }
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO rekening_tujuan (id, bank, nomor_rekening, atas_nama, aktif)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .bind(id, bank, nomorRekening, atasNama, shouldActivate ? 1 : 0)
+    );
+    await db.batch(stmts);
+
+    if (shouldActivate) {
+      await syncActiveRekeningToAppSettings(db, {
+        bank,
+        nomor_rekening: nomorRekening,
+        atas_nama: atasNama,
+      });
+    }
+
+    return c.json(
+      {
+        success: true,
+        message: 'Rekening tujuan berhasil ditambahkan',
+        data: { id, bank, nomor_rekening: nomorRekening, atas_nama: atasNama, aktif: shouldActivate ? 1 : 0 },
+      },
+      201
+    );
+  } catch (err: any) {
+    return c.json({ error: 'Gagal menambahkan rekening: ' + err.message }, 500);
+  }
+});
+
+/**
+ * PATCH /api/admin/rekening/:id
+ * Mengubah data rekening atau status aktif/nonaktif (hanya 1 rekening bisa aktif).
+ */
+adminRoutes.patch('/rekening/:id', requireRole('superadmin'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+
+  try {
+    const existing = await db
+      .prepare(`SELECT id, bank, nomor_rekening, atas_nama, aktif FROM rekening_tujuan WHERE id = ?`)
+      .bind(id)
+      .first<{ id: string; bank: string; nomor_rekening: string; atas_nama: string; aktif: number }>();
+
+    if (!existing) {
+      return c.json({ error: 'Rekening tidak ditemukan' }, 404);
+    }
+
+    const bank = body.bank !== undefined ? String(body.bank).trim() : existing.bank;
+    const nomorRekening = body.nomor_rekening !== undefined ? String(body.nomor_rekening).trim() : existing.nomor_rekening;
+    const atasNama = body.atas_nama !== undefined ? String(body.atas_nama).trim() : existing.atas_nama;
+    const aktif = body.aktif !== undefined ? (body.aktif ? 1 : 0) : existing.aktif;
+
+    if (!bank || !nomorRekening || !atasNama) {
+      return c.json({ error: 'Nama bank, nomor rekening, dan atas nama wajib diisi' }, 400);
+    }
+
+    const stmts: D1PreparedStatement[] = [];
+    if (aktif === 1) {
+      stmts.push(db.prepare(`UPDATE rekening_tujuan SET aktif = 0`));
+    }
+    stmts.push(
+      db
+        .prepare(`UPDATE rekening_tujuan SET bank = ?, nomor_rekening = ?, atas_nama = ?, aktif = ? WHERE id = ?`)
+        .bind(bank, nomorRekening, atasNama, aktif, id)
+    );
+    await db.batch(stmts);
+
+    if (aktif === 1) {
+      await syncActiveRekeningToAppSettings(db, {
+        bank,
+        nomor_rekening: nomorRekening,
+        atas_nama: atasNama,
+      });
+    }
+
+    return c.json({
+      success: true,
+      message:
+        body.aktif !== undefined
+          ? aktif === 1
+            ? `Rekening ${bank} diaktifkan sebagai tujuan pembayaran`
+            : `Rekening ${bank} dinonaktifkan`
+          : 'Data rekening berhasil diperbarui',
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal memperbarui rekening: ' + err.message }, 500);
+  }
+});
+
+/**
+ * DELETE /api/admin/rekening/:id
+ * Menghapus rekening tujuan dari daftar.
+ */
+adminRoutes.delete('/rekening/:id', requireRole('superadmin'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const id = c.req.param('id');
+  try {
+    await db.prepare(`DELETE FROM rekening_tujuan WHERE id = ?`).bind(id).run();
+    return c.json({ success: true, message: 'Rekening berhasil dihapus' });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal menghapus rekening: ' + err.message }, 500);
   }
 });
 

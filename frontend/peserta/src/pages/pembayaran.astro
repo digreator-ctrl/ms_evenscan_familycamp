@@ -70,7 +70,7 @@ import Layout from '../layouts/Layout.astro';
           </div>
 
           <!-- Tabel Anggota -->
-          <div>
+          <div id="sectionAnggota">
             <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
               <span>👥</span>
               <span>Daftar Anggota (<span id="txtJmlAnggota">0</span> Peserta)</span>
@@ -95,7 +95,7 @@ import Layout from '../layouts/Layout.astro';
           </div>
 
           <!-- Info Pengenaan Biaya Berdasarkan Usia -->
-          <div class="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+          <div id="sectionInfoTarif" class="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
             <h4 class="text-xs font-bold text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
               <span>ℹ️</span>
               <span>Ketentuan Biaya Berdasarkan Usia</span>
@@ -123,7 +123,7 @@ import Layout from '../layouts/Layout.astro';
               <span>Rincian Paket & Add-on</span>
             </h4>
 
-            <div class="flex justify-between text-slate-600">
+            <div id="rowPaketWajib" class="flex justify-between text-slate-600">
               <span>Paket Wajib Family Camp (<span id="txtHitungWajib">0</span> peserta berbayar)</span>
               <span class="font-bold text-slate-800" id="txtSubtotalWajib">Rp 0</span>
             </div>
@@ -284,22 +284,203 @@ import Layout from '../layouts/Layout.astro';
     function initPembayaranPage() {
       const urlParams = new URLSearchParams(window.location.search);
       const token = urlParams.get('token');
+      const orderToken = urlParams.get('order');
 
+      const loadingBox = document.getElementById('loadingBox');
+      const errorBox = document.getElementById('errorBox');
+      const errorMsg = document.getElementById('errorMsg');
+
+      if (!token && !orderToken) {
+        if (loadingBox) loadingBox.classList.add('hidden');
+        if (errorBox) {
+          errorBox.classList.remove('hidden');
+          if (errorMsg) errorMsg.textContent = 'Parameter token pembayaran (?token=... atau ?order=...) tidak ditemukan di URL.';
+        }
+        return;
+      }
+
+      if (orderToken) {
+        loadAddonOrderData(orderToken);
+      } else if (token) {
+        loadData(token);
+      }
+    }
+
+    async function loadAddonOrderData(orderToken: string) {
       const loadingBox = document.getElementById('loadingBox');
       const errorBox = document.getElementById('errorBox');
       const errorMsg = document.getElementById('errorMsg');
       const contentBox = document.getElementById('contentBox');
 
-      if (!token) {
+      try {
+        const res = await fetch(`${API_URL}/api/peserta/pembayaran-addon/${encodeURIComponent(orderToken)}`);
+        const json = await res.json();
+
+        if (!res.ok || !json.data) {
+          throw new Error(json.error || 'Tagihan tambahan tidak ditemukan');
+        }
+
+        renderAddonOrderData(json.data, orderToken);
+        if (loadingBox) loadingBox.classList.add('hidden');
+        if (contentBox) contentBox.classList.remove('hidden');
+      } catch (err: any) {
         if (loadingBox) loadingBox.classList.add('hidden');
         if (errorBox) {
           errorBox.classList.remove('hidden');
-          if (errorMsg) errorMsg.textContent = 'Parameter token pembayaran (?token=...) tidak ditemukan di URL.';
+          if (errorMsg) errorMsg.textContent = err.message || 'Gagal memuat data tagihan tambahan.';
         }
-        return;
+      }
+    }
+
+    function renderAddonOrderData(data: any, orderToken: string) {
+      const { order, grup, items, bank_info } = data;
+
+      const statusBanner = document.getElementById('statusBanner');
+      if (statusBanner) {
+        if (order.status === 'lunas') {
+          statusBanner.className = 'rounded-3xl p-6 sm:p-7 border border-emerald-200 bg-emerald-50 text-emerald-900 shadow-xs space-y-2';
+          statusBanner.innerHTML = `
+            <div class="flex items-center gap-3">
+              <span class="text-3xl">✅</span>
+              <div>
+                <span class="inline-block px-2.5 py-0.5 bg-emerald-200 text-emerald-800 rounded-md text-[10px] font-black uppercase tracking-wider mb-1">Status: LUNAS & TERKONFIRMASI</span>
+                <h2 class="text-lg font-black text-emerald-950">Pembayaran Tambahan Sewa Lunas!</h2>
+              </div>
+            </div>
+            <p class="text-xs text-emerald-700 leading-relaxed">
+              Alhamdulillah, pembayaran tambahan sewa Anda telah dikonfirmasi lunas oleh panitia. Tiket QR pendaftaran utama Anda tetap aktif seperti semula.
+            </p>
+          `;
+        } else if (order.status === 'menunggu_verifikasi') {
+          statusBanner.className = 'rounded-3xl p-6 sm:p-7 border border-sky-200 bg-sky-50 text-sky-900 shadow-xs space-y-2';
+          statusBanner.innerHTML = `
+            <div class="flex items-center gap-3">
+              <span class="text-3xl">⏳</span>
+              <div>
+                <span class="inline-block px-2.5 py-0.5 bg-sky-200 text-sky-800 rounded-md text-[10px] font-black uppercase tracking-wider mb-1">Status: MENUNGGU VERIFIKASI</span>
+                <h2 class="text-lg font-black text-sky-950">Bukti Transfer Sedang Diverifikasi Panitia</h2>
+              </div>
+            </div>
+            <p class="text-xs text-sky-700 leading-relaxed">
+              Bukti transfer tambahan sewa telah kami terima pada <b>${order.paid_at ? new Date(order.paid_at).toLocaleString('id-ID') : '-'}</b>. Panitia sedang mencocokkan mutasi bank.
+            </p>
+          `;
+        } else if (order.status === 'ditolak') {
+          statusBanner.className = 'rounded-3xl p-6 sm:p-7 border border-rose-200 bg-rose-50 text-rose-900 shadow-xs space-y-2';
+          statusBanner.innerHTML = `
+            <div class="flex items-center gap-3">
+              <span class="text-3xl">❌</span>
+              <div>
+                <span class="inline-block px-2.5 py-0.5 bg-rose-200 text-rose-800 rounded-md text-[10px] font-black uppercase tracking-wider mb-1">Status: PEMBAYARAN DITOLAK</span>
+                <h2 class="text-lg font-black text-rose-950">Verifikasi Pembayaran Ditolak</h2>
+              </div>
+            </div>
+            <p class="text-xs text-rose-700 leading-relaxed">
+              Catatan panitia: <b>"${order.alasan_tolak || 'Bukti transfer tidak valid atau nominal tidak sesuai'}"</b>. Silakan unggah ulang bukti transfer yang benar di bawah.
+            </p>
+          `;
+        } else {
+          statusBanner.className = 'rounded-3xl p-6 sm:p-7 border border-amber-200 bg-amber-50 text-amber-950 shadow-xs space-y-2';
+          statusBanner.innerHTML = `
+            <div class="flex items-center gap-3">
+              <span class="text-3xl">⛺</span>
+              <div>
+                <span class="inline-block px-2.5 py-0.5 bg-amber-200 text-amber-900 rounded-md text-[10px] font-black uppercase tracking-wider mb-1">Tagihan Tambahan Sewa</span>
+                <h2 class="text-lg font-black text-amber-950">Menunggu Transfer & Bukti Pembayaran</h2>
+              </div>
+            </div>
+            <p class="text-xs text-amber-800 leading-relaxed">
+              Silakan transfer tepat sebesar <b class="font-mono text-slate-900">Rp ${Number(order.total || 0).toLocaleString('id-ID')}</b> ke rekening panitia di bawah, lalu lampirkan foto/screenshot bukti transfer.
+            </p>
+          `;
+        }
       }
 
-      loadData(token);
+      const btnShareWA = document.getElementById('btnShareWA') as HTMLAnchorElement | null;
+      if (btnShareWA?.parentElement) {
+        btnShareWA.parentElement.classList.add('hidden');
+      }
+
+      const sectionAnggota = document.getElementById('sectionAnggota');
+      const sectionInfoTarif = document.getElementById('sectionInfoTarif');
+      const rowPaketWajib = document.getElementById('rowPaketWajib');
+      const rowKodeUnik = document.getElementById('rowKodeUnik');
+      if (sectionAnggota) sectionAnggota.classList.add('hidden');
+      if (sectionInfoTarif) sectionInfoTarif.classList.add('hidden');
+      if (rowPaketWajib) rowPaketWajib.classList.add('hidden');
+      if (rowKodeUnik) rowKodeUnik.classList.add('hidden');
+
+      const badgeTipe = document.getElementById('badgeTipe');
+      if (badgeTipe) badgeTipe.textContent = 'Tambahan Sewa Perlengkapan';
+
+      const txtPicNama = document.getElementById('txtPicNama');
+      const txtPicWa = document.getElementById('txtPicWa');
+      const txtGrupId = document.getElementById('txtGrupId');
+      if (txtPicNama) txtPicNama.textContent = grup?.pic_nama || '-';
+      if (txtPicWa) txtPicWa.textContent = grup?.pic_whatsapp || '-';
+      if (txtGrupId) txtGrupId.textContent = order.id || '-';
+
+      const listAddons = document.getElementById('listAddons');
+      if (listAddons) {
+        listAddons.innerHTML = (items || []).map((add: any) => `
+          <div class="flex justify-between text-slate-600">
+            <span>${add.nama_item} (x${add.qty})</span>
+            <span class="font-bold text-slate-800">Rp ${Number(add.subtotal || 0).toLocaleString('id-ID')}</span>
+          </div>
+        `).join('');
+      }
+
+      const txtGrandTotal = document.getElementById('txtGrandTotal');
+      if (txtGrandTotal) txtGrandTotal.textContent = `Rp ${Number(order.total || 0).toLocaleString('id-ID')}`;
+
+      const btnCopyTotal = document.getElementById('btnCopyTotal');
+      if (btnCopyTotal) {
+        btnCopyTotal.onclick = () => {
+          navigator.clipboard.writeText(String(order.total || 0));
+          btnCopyTotal.textContent = 'Tersalin! ✓';
+          setTimeout(() => (btnCopyTotal.textContent = 'Salin Nominal'), 2000);
+        };
+      }
+
+      const bankNama = bank_info?.bank || 'BCA Syariah';
+      const bankNomor = bank_info?.nomor_rekening || '0680909090';
+      const bankAtasNama = bank_info?.atas_nama || 'Yayasan Muslim Scene Official';
+      const txtNamaBank = document.getElementById('txtNamaBank');
+      const txtNoRek = document.getElementById('txtNoRek');
+      const txtAtasNama = document.getElementById('txtAtasNama');
+      if (txtNamaBank) txtNamaBank.textContent = bankNama;
+      if (txtNoRek) txtNoRek.textContent = bankNomor;
+      if (txtAtasNama) txtAtasNama.textContent = bankAtasNama;
+
+      const btnCopyRek = document.getElementById('btnCopyRek');
+      if (btnCopyRek) {
+        btnCopyRek.onclick = () => {
+          navigator.clipboard.writeText(bankNomor);
+          btnCopyRek.textContent = 'Tersalin! ✓';
+          setTimeout(() => (btnCopyRek.textContent = 'Salin'), 2000);
+        };
+      }
+
+      const existingProofBox = document.getElementById('existingProofBox');
+      const linkLihatBukti = document.getElementById('linkLihatBukti') as HTMLAnchorElement | null;
+      if (order.bukti_url && existingProofBox && linkLihatBukti) {
+        existingProofBox.classList.remove('hidden');
+        linkLihatBukti.href = `${API_URL}${order.bukti_url}`;
+      }
+
+      setupUploadForm(orderToken, 'addon');
+
+      const sectionTiket = document.getElementById('sectionTiket');
+      const sectionUpload = document.getElementById('sectionUpload');
+      const sectionRekening = document.getElementById('sectionRekening');
+      if (sectionTiket) sectionTiket.classList.add('hidden');
+      if (order.status === 'lunas') {
+        if (sectionUpload) sectionUpload.classList.add('hidden');
+        if (sectionRekening) sectionRekening.classList.add('hidden');
+      } else {
+        if (sectionUpload) sectionUpload.classList.remove('hidden');
+        if (sectionRekening) sectionRekening.classList.remove('hidden');
+      }
     }
 
     async function loadData(token: string) {
@@ -633,7 +814,7 @@ _Panitia {nama_acara}_`;
       }
     }
 
-    function setupUploadForm(token: string) {
+    function setupUploadForm(token: string, mode: 'grup' | 'addon' = 'grup') {
       const dropzone = document.getElementById('dropzone');
       const inputBukti = document.getElementById('inputBukti') as HTMLInputElement | null;
       const dropzoneEmpty = document.getElementById('dropzoneEmpty');
@@ -701,7 +882,11 @@ _Panitia {nama_acara}_`;
             const formData = new FormData();
             formData.append('bukti', selectedFile);
 
-            const res = await fetch(`${API_URL}/api/peserta/pembayaran/${encodeURIComponent(token)}/upload`, {
+            const uploadEndpoint =
+              mode === 'addon'
+                ? `${API_URL}/api/peserta/pembayaran-addon/${encodeURIComponent(token)}/upload`
+                : `${API_URL}/api/peserta/pembayaran/${encodeURIComponent(token)}/upload`;
+            const res = await fetch(uploadEndpoint, {
               method: 'POST',
               body: formData,
             });

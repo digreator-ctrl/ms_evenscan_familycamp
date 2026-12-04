@@ -171,6 +171,7 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           nominal INTEGER NOT NULL,
           keterangan TEXT,
           grup_id TEXT,
+          addon_order_id TEXT,
           nota_url TEXT,
           reversal_of TEXT,
           dibatalkan INTEGER NOT NULL DEFAULT 0,
@@ -214,6 +215,40 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
       `),
+      // 13. Order Tambahan Sewa / Add-on Susulan
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS addon_orders (
+          id TEXT PRIMARY KEY,
+          grup_id TEXT NOT NULL,
+          order_token TEXT NOT NULL UNIQUE,
+          total INTEGER NOT NULL DEFAULT 0,
+          bukti_url TEXT,
+          status TEXT NOT NULL DEFAULT 'menunggu_pembayaran' CHECK(status IN ('menunggu_pembayaran', 'menunggu_verifikasi', 'lunas', 'ditolak')),
+          nominal_dibayar INTEGER,
+          selisih_bayar INTEGER NOT NULL DEFAULT 0,
+          alasan_tolak TEXT,
+          catatan TEXT,
+          created_by TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          paid_at DATETIME,
+          confirmed_at DATETIME,
+          confirmed_by TEXT,
+          FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE
+        )
+      `),
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS addon_order_items (
+          id TEXT PRIMARY KEY,
+          order_id TEXT NOT NULL,
+          addon_id TEXT NOT NULL,
+          nama_item TEXT NOT NULL,
+          qty INTEGER NOT NULL DEFAULT 1,
+          harga_satuan INTEGER NOT NULL DEFAULT 0,
+          subtotal INTEGER NOT NULL DEFAULT 0,
+          FOREIGN KEY (order_id) REFERENCES addon_orders(id) ON DELETE CASCADE,
+          FOREIGN KEY (addon_id) REFERENCES addon_items(id)
+        )
+      `),
     ]);
 
     // Create indexes (batch doesn't support multiple statements per prepare)
@@ -234,6 +269,11 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
       `CREATE INDEX IF NOT EXISTS idx_kas_transaksi_grup ON kas_transaksi(grup_id)`,
       `CREATE INDEX IF NOT EXISTS idx_scan_log_anggota ON scan_log(anggota_id)`,
       `CREATE INDEX IF NOT EXISTS idx_scan_log_grup ON scan_log(grup_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_kas_transaksi_addon_order ON kas_transaksi(addon_order_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_addon_orders_grup ON addon_orders(grup_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_addon_orders_token ON addon_orders(order_token)`,
+      `CREATE INDEX IF NOT EXISTS idx_addon_orders_status ON addon_orders(status)`,
+      `CREATE INDEX IF NOT EXISTS idx_addon_order_items_order ON addon_order_items(order_id)`,
     ];
 
     // Satu per satu agar indeks yang bergantung pada kolom hasil migrasi tidak menggagalkan batch.
@@ -277,6 +317,11 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
     try {
       await db.prepare(`ALTER TABLE pendaftaran_grup ADD COLUMN nomor_grup TEXT`).run();
     } catch (e) { }
+
+    // Migration: kolom addon_order_id di kas_transaksi
+    try {
+      await db.prepare(`ALTER TABLE kas_transaksi ADD COLUMN addon_order_id TEXT`).run();
+    } catch (e) {}
 
     // Migration: kategori & fasilitas add-on (paket vs satuan)
     try {

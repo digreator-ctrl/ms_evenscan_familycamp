@@ -410,11 +410,29 @@ adminRoutes.get('/grup/:id', async (c) => {
       .bind(id)
       .all();
 
+    const addonOrdersRes = await db
+      .prepare(`SELECT * FROM addon_orders WHERE grup_id = ? ORDER BY created_at DESC`)
+      .bind(id)
+      .all<any>();
+
+    const addonOrders = [];
+    for (const ord of addonOrdersRes.results || []) {
+      const ordItems = await db
+        .prepare(`SELECT * FROM addon_order_items WHERE order_id = ?`)
+        .bind(ord.id)
+        .all();
+      addonOrders.push({
+        ...ord,
+        items: ordItems.results || [],
+      });
+    }
+
     return c.json({
       data: {
         ...grup,
         anggota: anggotaRes.results || [],
         addons: addonsRes.results || [],
+        addon_orders: addonOrders,
       },
     });
   } catch (err: any) {
@@ -522,7 +540,7 @@ adminRoutes.patch('/grup/:id/konfirmasi', async (c) => {
     const existingKas = await db
       .prepare(
         `SELECT id FROM kas_transaksi
-         WHERE grup_id = ? AND reversal_of IS NULL
+         WHERE grup_id = ? AND addon_order_id IS NULL AND reversal_of IS NULL
            AND id NOT IN (SELECT reversal_of FROM kas_transaksi WHERE reversal_of IS NOT NULL)
          LIMIT 1`
       )
@@ -686,7 +704,7 @@ adminRoutes.patch('/grup/:id/batal-lunas', async (c) => {
     const rows = await db
       .prepare(
         `SELECT * FROM kas_transaksi
-         WHERE grup_id = ? AND dibatalkan = 0 AND reversal_of IS NULL
+         WHERE grup_id = ? AND addon_order_id IS NULL AND dibatalkan = 0 AND reversal_of IS NULL
            AND id NOT IN (SELECT reversal_of FROM kas_transaksi WHERE reversal_of IS NOT NULL)`
       )
       .bind(id)
@@ -1532,5 +1550,495 @@ adminRoutes.get('/grup/:id/wa-link', async (c) => {
     return c.json({ success: true, jenis, wa_url: waUrl, pesan });
   } catch (err: any) {
     return c.json({ error: 'Gagal membuat link WA: ' + err.message }, 500);
+  }
+});
+
+// =========================================================================
+// ORDER TAMBAHAN SEWA / ADD-ON SUSULAN (Admin-Initiated)
+// =========================================================================
+
+async function buildAddonOrderWa(
+  db: D1Database,
+  pesertaBaseUrl: string | undefined,
+  order: any,
+  grup: any,
+  items: any[],
+  jenis: 'tagihan' | 'lunas'
+) {
+  const namaAcaraRow = await db.prepare(`SELECT value FROM app_settings WHERE key = 'nama_acara'`).first<{ value: string }>();
+  const namaAcara = namaAcaraRow?.value || 'Family Camp';
+  const baseUrl = (pesertaBaseUrl || 'http://localhost:3001').replace(/\/+$/, '');
+  const linkOrder = `${baseUrl}/pembayaran?order=${encodeURIComponent(order.order_token)}`;
+  const rincianItem = items.map((i) => `- ${i.nama_item} x${i.qty} (Rp ${Number(i.subtotal || 0).toLocaleString('id-ID')})`).join('\n');
+
+  const pesan =
+    jenis === 'lunas'
+      ? ensureWaLtr(`بسم الله
+السلام عليكم ورحمة الله وبركاته
+Halo *${grup.pic_nama}*,
+
+Alhamdulillah, pembayaran *Tambahan Sewa ${namaAcara}* Anda telah kami verifikasi *LUNAS* ✅
+
+Rincian Tambahan:
+${rincianItem}
+Total Dibayar: *Rp ${Number(order.nominal_dibayar ?? order.total ?? 0).toLocaleString('id-ID')}*
+
+Terima kasih.
+
+جزاكم الله خيرا
+_Panitia ${namaAcara}_`)
+      : ensureWaLtr(`بسم الله
+السلام عليكم ورحمة الله وبركاته
+Halo *${grup.pic_nama}*,
+
+Berikut tagihan *Tambahan Sewa ${namaAcara}* untuk grup Anda (${grup.nomor_grup || grup.pic_nama}):
+
+${rincianItem}
+Total Tagihan Tambahan: *Rp ${Number(order.total || 0).toLocaleString('id-ID')}*
+
+Silakan lakukan transfer & unggah bukti pembayaran melalui tautan berikut:
+🔗 ${linkOrder}
+
+جزاكم الله خيرا
+_Panitia ${namaAcara}_`);
+
+  const cleanPhone = WALinkService.normalizePhoneNumber(grup.pic_whatsapp || '');
+  return {
+    link_order: linkOrder,
+    pesan,
+    wa_url: `https://wa.me/${cleanPhone}?text=${encodeURIComponent(pesan)}`,
+  };
+}
+
+/**
+ * GET /api/admin/addon-orders
+ * Daftar semua order tambahan sewa (bisa difilter ?status= atau ?grup_id=)
+ */
+adminRoutes.get('/addon-orders', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const status = c.req.query('status');
+  const grupId = c.req.query('grup_id');
+
+  try {
+    let sql = `
+      SELECT o.*, g.pic_nama, g.pic_whatsapp, g.nomor_grup, g.payment_token, g.status as grup_status
+      FROM addon_orders o
+      JOIN pendaftaran_grup g ON g.id = o.grup_id
+      WHERE 1=1
+    `;
+    const params: any[] = [];
+    if (status && status !== 'semua') {
+      sql += ` AND o.status = ?`;
+      params.push(status);
+    }
+    if (grupId) {
+      sql += ` AND o.grup_id = ?`;
+      params.push(grupId);
+    }
+    sql += ` ORDER BY o.created_at DESC`;
+
+    const stmt = db.prepare(sql);
+    const res = params.length > 0 ? await stmt.bind(...params).all<any>() : await stmt.all<any>();
+    const orders = res.results || [];
+
+    const enriched = [];
+    for (const ord of orders) {
+      const itemsRes = await db
+        .prepare(`SELECT * FROM addon_order_items WHERE order_id = ?`)
+        .bind(ord.id)
+        .all();
+      enriched.push({
+        ...ord,
+        items: itemsRes.results || [],
+      });
+    }
+
+    return c.json({ data: enriched, total: enriched.length });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal mengambil daftar order tambahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * POST /api/admin/grup/:id/addon-orders
+ * Buat order tambahan sewa untuk grup yang sudah terdaftar/lunas
+ */
+adminRoutes.post('/grup/:id/addon-orders', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const grupId = c.req.param('id');
+  const user = c.get('user');
+  const actor = user?.nama || user?.username || 'Panitia';
+  const body = await c.req.json().catch(() => ({}));
+  const rawItems = Array.isArray(body.items) ? body.items : [];
+  const catatan = typeof body.catatan === 'string' ? body.catatan.trim() : null;
+
+  if (rawItems.length === 0) {
+    return c.json({ error: 'Pilih minimal 1 item tambahan sewa.' }, 400);
+  }
+
+  try {
+    const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(grupId).first<any>();
+    if (!grup) return c.json({ error: 'Grup tidak ditemukan' }, 404);
+
+    const catalogRes = await db.prepare(`SELECT id, nama, harga FROM addon_items WHERE aktif = 1 AND kategori = 'paket'`).all<{ id: string; nama: string; harga: number }>();
+    const catalogMap = new Map((catalogRes.results || []).map((i) => [i.id, i]));
+
+    const items: { id: string; addon_id: string; nama_item: string; qty: number; harga_satuan: number; subtotal: number }[] = [];
+    let total = 0;
+
+    for (const sel of rawItems) {
+      const cat = catalogMap.get(sel.addon_id);
+      const qty = parseInt(sel.qty, 10);
+      if (cat && qty > 0) {
+        const subtotal = cat.harga * qty;
+        total += subtotal;
+        items.push({
+          id: 'oi_' + nanoid(10),
+          addon_id: cat.id,
+          nama_item: cat.nama,
+          qty,
+          harga_satuan: cat.harga,
+          subtotal,
+        });
+      }
+    }
+
+    if (items.length === 0) {
+      return c.json({ error: 'Item tambahan tidak valid atau jumlah <= 0.' }, 400);
+    }
+
+    const orderId = 'ord_' + nanoid(10);
+    const orderToken = 'add_' + nanoid(10);
+
+    const stmts: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `INSERT INTO addon_orders (id, grup_id, order_token, total, status, catatan, created_by)
+           VALUES (?, ?, ?, ?, 'menunggu_pembayaran', ?, ?)`
+        )
+        .bind(orderId, grupId, orderToken, total, catatan, actor),
+    ];
+
+    for (const it of items) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO addon_order_items (id, order_id, addon_id, nama_item, qty, harga_satuan, subtotal)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(it.id, orderId, it.addon_id, it.nama_item, it.qty, it.harga_satuan, it.subtotal)
+      );
+    }
+
+    await db.batch(stmts);
+
+    const order = await db.prepare(`SELECT * FROM addon_orders WHERE id = ?`).bind(orderId).first<any>();
+    const wa = await buildAddonOrderWa(db, c.env.PESERTA_BASE_URL, order, grup, items, 'tagihan');
+
+    return c.json(
+      {
+        success: true,
+        message: 'Tagihan tambahan sewa berhasil dibuat.',
+        data: { ...order, items },
+        wa_url: wa.wa_url,
+        link_order: wa.link_order,
+      },
+      201
+    );
+  } catch (err: any) {
+    return c.json({ error: 'Gagal membuat tagihan tambahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * GET /api/admin/addon-orders/:orderId/wa-link
+ * Membuat link WA tagihan atau konfirmasi lunas untuk order tambahan
+ */
+adminRoutes.get('/addon-orders/:orderId/wa-link', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const orderId = c.req.param('orderId');
+  const jenis = c.req.query('jenis') === 'lunas' ? 'lunas' : 'tagihan';
+
+  try {
+    const order = await db.prepare(`SELECT * FROM addon_orders WHERE id = ?`).bind(orderId).first<any>();
+    if (!order) return c.json({ error: 'Order tambahan tidak ditemukan' }, 404);
+
+    const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(order.grup_id).first<any>();
+    if (!grup) return c.json({ error: 'Grup terkait tidak ditemukan' }, 404);
+
+    const itemsRes = await db.prepare(`SELECT * FROM addon_order_items WHERE order_id = ?`).bind(orderId).all<any>();
+    const wa = await buildAddonOrderWa(db, c.env.PESERTA_BASE_URL, order, grup, itemsRes.results || [], jenis);
+
+    return c.json({ success: true, jenis, ...wa });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal membuat link WA order tambahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * PATCH /api/admin/addon-orders/:orderId/konfirmasi
+ * Konfirmasi lunas order tambahan sewa + catat kas_transaksi
+ */
+adminRoutes.patch('/addon-orders/:orderId/konfirmasi', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const orderId = c.req.param('orderId');
+  const user = c.get('user');
+  const confirmedBy = user?.nama || user?.username || 'Panitia';
+  const body = await c.req.json().catch(() => ({}));
+
+  try {
+    const order = await db.prepare(`SELECT * FROM addon_orders WHERE id = ?`).bind(orderId).first<any>();
+    if (!order) return c.json({ error: 'Order tambahan tidak ditemukan' }, 404);
+
+    const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(order.grup_id).first<any>();
+    if (!grup) return c.json({ error: 'Grup terkait tidak ditemukan' }, 404);
+
+    const total = Number(order.total || 0);
+    const nominalInput =
+      body.nominal_dibayar !== undefined && body.nominal_dibayar !== null && body.nominal_dibayar !== ''
+        ? parseInt(body.nominal_dibayar, 10)
+        : total;
+
+    if (isNaN(nominalInput) || nominalInput <= 0) {
+      return c.json({ error: 'Nominal yang dibayarkan harus lebih besar dari 0.' }, 400);
+    }
+
+    let dompetId = typeof body.dompet_id === 'string' && body.dompet_id.trim() ? body.dompet_id.trim() : null;
+    if (!dompetId) {
+      const def = await db
+        .prepare(`SELECT id FROM dompet WHERE aktif = 1 ORDER BY CASE WHEN id = 'dmp_bca_syariah' THEN 0 ELSE 1 END, urutan ASC LIMIT 1`)
+        .first<{ id: string }>();
+      dompetId = def?.id || 'dmp_bca_syariah';
+    }
+
+    const dompet = await db.prepare(`SELECT id, nama FROM dompet WHERE id = ?`).bind(dompetId).first<{ id: string; nama: string }>();
+    if (!dompet) return c.json({ error: 'Dompet kas tujuan tidak ditemukan.' }, 400);
+
+    const posTujuan = await db.prepare(`SELECT id, nama FROM kas_pos WHERE id = 'pos_pendaftaran'`).first<{ id: string; nama: string }>();
+    const posKelebihan = await db.prepare(`SELECT id FROM kas_pos WHERE id = 'pos_kelebihan_bayar'`).first<{ id: string }>();
+    if (!posTujuan?.id || !posKelebihan?.id) {
+      return c.json({ error: 'Pos pemasukan kas tidak ditemukan.' }, 500);
+    }
+
+    const selisih = nominalInput - total;
+    const nominalPokok = selisih > 0 ? total : nominalInput;
+    const nominalKelebihan = selisih > 0 ? selisih : 0;
+    const tanggal = new Date().toISOString().slice(0, 10);
+
+    await db
+      .prepare(
+        `UPDATE addon_orders
+         SET status = 'lunas',
+             nominal_dibayar = ?,
+             selisih_bayar = ?,
+             alasan_tolak = NULL,
+             confirmed_at = CURRENT_TIMESTAMP,
+             confirmed_by = ?
+         WHERE id = ?`
+      )
+      .bind(nominalInput, selisih, confirmedBy, orderId)
+      .run();
+
+    const existingKas = await db
+      .prepare(
+        `SELECT id FROM kas_transaksi
+         WHERE addon_order_id = ? AND reversal_of IS NULL
+           AND id NOT IN (SELECT reversal_of FROM kas_transaksi WHERE reversal_of IS NOT NULL)
+         LIMIT 1`
+      )
+      .bind(orderId)
+      .first<{ id: string }>();
+
+    if (!existingKas) {
+      const label = grup.pic_nama || grup.nomor_grup || grup.id;
+      const stmts: D1PreparedStatement[] = [
+        db
+          .prepare(
+            `INSERT INTO kas_transaksi (id, tipe, pos_id, dompet_id, nominal, keterangan, grup_id, addon_order_id, tanggal, created_by)
+             VALUES (?, 'pemasukan', ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            'kas_' + nanoid(10),
+            posTujuan.id,
+            dompetId,
+            nominalPokok,
+            `Tambahan Sewa ${grup.nomor_grup || ''} - ${label}`.trim(),
+            grup.id,
+            orderId,
+            tanggal,
+            confirmedBy
+          ),
+      ];
+      if (nominalKelebihan > 0) {
+        stmts.push(
+          db
+            .prepare(
+              `INSERT INTO kas_transaksi (id, tipe, pos_id, dompet_id, nominal, keterangan, grup_id, addon_order_id, tanggal, created_by)
+               VALUES (?, 'pemasukan', ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              'kas_' + nanoid(10),
+              posKelebihan.id,
+              dompetId,
+              nominalKelebihan,
+              `Kelebihan bayar tambahan sewa ${grup.nomor_grup || ''} - ${label}`.trim(),
+              grup.id,
+              orderId,
+              tanggal,
+              confirmedBy
+            )
+        );
+      }
+      await db.batch(stmts);
+    }
+
+    const updatedOrder = await db.prepare(`SELECT * FROM addon_orders WHERE id = ?`).bind(orderId).first<any>();
+    const itemsRes = await db.prepare(`SELECT * FROM addon_order_items WHERE order_id = ?`).bind(orderId).all<any>();
+    const wa = await buildAddonOrderWa(db, c.env.PESERTA_BASE_URL, updatedOrder, grup, itemsRes.results || [], 'lunas');
+
+    return c.json({
+      success: true,
+      message: 'Pembayaran tambahan sewa dikonfirmasi LUNAS dan dicatat ke kas.',
+      wa_url: wa.wa_url,
+      nominal_dibayar: nominalInput,
+      selisih_bayar: selisih,
+      dompet: dompet.nama,
+      pos: posTujuan.nama,
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal mengonfirmasi order tambahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * PATCH /api/admin/addon-orders/:orderId/batal-lunas
+ * Batalkan lunas order tambahan sewa dan catat jurnal pembalik khusus order ini
+ */
+adminRoutes.patch('/addon-orders/:orderId/batal-lunas', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const orderId = c.req.param('orderId');
+  const user = c.get('user');
+  const actor = user?.nama || user?.username || 'Panitia';
+
+  try {
+    const order = await db.prepare(`SELECT * FROM addon_orders WHERE id = ?`).bind(orderId).first<any>();
+    if (!order) return c.json({ error: 'Order tambahan tidak ditemukan' }, 404);
+    if (order.status !== 'lunas') {
+      return c.json({ error: 'Order tambahan tidak dalam status LUNAS.' }, 400);
+    }
+
+    await db
+      .prepare(
+        `UPDATE addon_orders
+         SET status = 'menunggu_verifikasi', confirmed_at = NULL, confirmed_by = NULL
+         WHERE id = ?`
+      )
+      .bind(orderId)
+      .run();
+
+    const rows = await db
+      .prepare(
+        `SELECT * FROM kas_transaksi
+         WHERE addon_order_id = ? AND dibatalkan = 0 AND reversal_of IS NULL
+           AND id NOT IN (SELECT reversal_of FROM kas_transaksi WHERE reversal_of IS NOT NULL)`
+      )
+      .bind(orderId)
+      .all<any>();
+
+    const tanggal = new Date().toISOString().slice(0, 10);
+    const stmts: D1PreparedStatement[] = [];
+    for (const t of rows.results || []) {
+      const tipeBalik = t.tipe === 'pemasukan' ? 'pengeluaran' : 'pemasukan';
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO kas_transaksi (id, tipe, pos_id, dompet_id, nominal, keterangan, grup_id, addon_order_id, reversal_of, tanggal, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            'kas_' + nanoid(10),
+            tipeBalik,
+            t.pos_id,
+            t.dompet_id,
+            t.nominal,
+            `Pembatalan lunas tambahan sewa: ${t.keterangan || t.id}`,
+            order.grup_id,
+            orderId,
+            t.id,
+            tanggal,
+            actor
+          )
+      );
+    }
+    if (stmts.length) await db.batch(stmts);
+
+    return c.json({ success: true, message: 'Status lunas order tambahan dibatalkan dan jurnal pembalik dicatat.' });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal membatalkan lunas order tambahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * PATCH /api/admin/addon-orders/:orderId/tolak
+ * Tolak bukti pembayaran order tambahan sewa
+ */
+adminRoutes.patch('/addon-orders/:orderId/tolak', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const orderId = c.req.param('orderId');
+  const body = await c.req.json().catch(() => ({}));
+  const alasan = typeof body.alasan_tolak === 'string' && body.alasan_tolak.trim()
+    ? body.alasan_tolak.trim()
+    : 'Bukti pembayaran tidak valid atau nominal tidak sesuai.';
+
+  try {
+    const order = await db.prepare(`SELECT id, status FROM addon_orders WHERE id = ?`).bind(orderId).first<any>();
+    if (!order) return c.json({ error: 'Order tambahan tidak ditemukan' }, 404);
+    if (order.status === 'lunas') {
+      return c.json({ error: 'Batalkan lunas terlebih dahulu sebelum menolak order ini.' }, 400);
+    }
+
+    await db
+      .prepare(`UPDATE addon_orders SET status = 'ditolak', alasan_tolak = ? WHERE id = ?`)
+      .bind(alasan, orderId)
+      .run();
+
+    return c.json({ success: true, message: 'Order tambahan ditolak.' });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal menolak order tambahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * DELETE /api/admin/addon-orders/:orderId
+ * Hapus order tambahan (hanya jika belum lunas)
+ */
+adminRoutes.delete('/addon-orders/:orderId', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const orderId = c.req.param('orderId');
+  try {
+    const order = await db.prepare(`SELECT id, status FROM addon_orders WHERE id = ?`).bind(orderId).first<any>();
+    if (!order) return c.json({ error: 'Order tambahan tidak ditemukan' }, 404);
+    if (order.status === 'lunas') {
+      return c.json({ error: 'Order tambahan yang sudah LUNAS tidak dapat dihapus. Batalkan lunas terlebih dahulu.' }, 400);
+    }
+
+    await db.prepare(`DELETE FROM addon_orders WHERE id = ?`).bind(orderId).run();
+    return c.json({ success: true, message: 'Order tambahan berhasil dihapus.' });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal menghapus order tambahan: ' + err.message }, 500);
   }
 });

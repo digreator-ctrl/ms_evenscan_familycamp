@@ -1080,6 +1080,152 @@ pesertaRoutes.post('/pembayaran/:token/upload', async (c) => {
 });
 
 /**
+ * GET /api/peserta/pembayaran-addon/:orderToken
+ * Mengambil detail invoice tagihan tambahan sewa (add-on order)
+ */
+pesertaRoutes.get('/pembayaran-addon/:orderToken', async (c) => {
+  const db = c.env.DB;
+  if (!db) {
+    return c.json({ error: 'Database D1 tidak terhubung' }, 500);
+  }
+
+  const orderToken = c.req.param('orderToken');
+  if (!orderToken) {
+    return c.json({ error: 'Token tagihan tambahan tidak valid' }, 400);
+  }
+
+  try {
+    const order = await db
+      .prepare(`SELECT * FROM addon_orders WHERE order_token = ?`)
+      .bind(orderToken)
+      .first<any>();
+
+    if (!order) {
+      return c.json({ error: 'Tagihan tambahan tidak ditemukan atau link sudah tidak berlaku' }, 404);
+    }
+
+    const grup = await db
+      .prepare(`SELECT id, tipe, pic_nama, pic_whatsapp, nomor_grup, payment_token, status FROM pendaftaran_grup WHERE id = ?`)
+      .bind(order.grup_id)
+      .first<any>();
+
+    const itemsRes = await db
+      .prepare(`SELECT id, addon_id, nama_item, qty, harga_satuan, subtotal FROM addon_order_items WHERE order_id = ?`)
+      .bind(order.id)
+      .all();
+
+    const settingsRes = await db.prepare(`SELECT key, value FROM app_settings`).all<{ key: string; value: string }>();
+    const settingsMap = new Map((settingsRes.results || []).map((s) => [s.key, s.value]));
+    const activeBank = await getActiveBankInfo(db, settingsMap);
+
+    const bank_info = {
+      bank: activeBank?.bank || settingsMap.get('rekening_bank') || 'BCA Syariah',
+      nomor_rekening: activeBank?.nomor_rekening || settingsMap.get('rekening_nomor') || '0680909090',
+      atas_nama: activeBank?.atas_nama || settingsMap.get('rekening_atas_nama') || 'Yayasan Muslim Scene Official',
+      kontak_panitia_wa: settingsMap.get('kontak_panitia_wa') || '081234567890',
+      rekening_aktif: Boolean(activeBank),
+    };
+
+    const namaAcara = settingsMap.get('nama_acara') || 'Family Camp';
+
+    return c.json({
+      success: true,
+      data: {
+        order,
+        grup,
+        items: itemsRes.results || [],
+        bank_info,
+        nama_acara: namaAcara,
+      },
+    });
+  } catch (err: any) {
+    console.error('Error get pembayaran-addon:', err);
+    return c.json({ error: 'Gagal mengambil data tagihan tambahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * POST /api/peserta/pembayaran-addon/:orderToken/upload
+ * Menerima unggahan bukti transfer untuk order tambahan sewa
+ */
+pesertaRoutes.post('/pembayaran-addon/:orderToken/upload', async (c) => {
+  const db = c.env.DB;
+  if (!db) {
+    return c.json({ error: 'Database D1 tidak terhubung' }, 500);
+  }
+
+  const orderToken = c.req.param('orderToken');
+  if (!orderToken) {
+    return c.json({ error: 'Token tagihan tambahan tidak valid' }, 400);
+  }
+
+  const order = await db
+    .prepare(`SELECT id, status FROM addon_orders WHERE order_token = ?`)
+    .bind(orderToken)
+    .first<{ id: string; status: string }>();
+
+  if (!order) {
+    return c.json({ error: 'Tagihan tambahan tidak ditemukan' }, 404);
+  }
+
+  if (order.status === 'lunas') {
+    return c.json({ error: 'Tagihan tambahan ini sudah dikonfirmasi lunas.' }, 400);
+  }
+
+  const storage = new StorageService(c.env.STORAGE);
+  const body = await c.req.parseBody();
+  const bukti = body['bukti'] as File;
+
+  if (!bukti || typeof bukti === 'string') {
+    return c.json({ error: 'File bukti transfer wajib diunggah.' }, 400);
+  }
+
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp'];
+  if (!allowedTypes.includes(bukti.type)) {
+    return c.json({ error: 'Format bukti transfer harus JPG, PNG, atau WEBP.' }, 400);
+  }
+
+  if (bukti.size > 5 * 1024 * 1024) {
+    return c.json({ error: 'Ukuran file bukti maksimal 5MB.' }, 400);
+  }
+
+  let ext = 'jpg';
+  if (bukti.type === 'image/png') ext = 'png';
+  else if (bukti.type === 'image/webp') ext = 'webp';
+
+  const storageKey = `bukti-addon/${order.id}.${ext}`;
+
+  try {
+    const fileBuffer = await bukti.arrayBuffer();
+    await storage.upload(storageKey, fileBuffer, bukti.type);
+
+    const buktiUrl = `/api/peserta/screenshot/${encodeURIComponent(storageKey)}`;
+
+    await db
+      .prepare(
+        `UPDATE addon_orders
+         SET bukti_url = ?,
+             status = 'menunggu_verifikasi',
+             alasan_tolak = NULL,
+             paid_at = CURRENT_TIMESTAMP
+         WHERE id = ?`
+      )
+      .bind(buktiUrl, order.id)
+      .run();
+
+    return c.json({
+      success: true,
+      message: 'Bukti transfer tambahan sewa berhasil diunggah. Panitia akan segera memverifikasi.',
+      bukti_url: buktiUrl,
+      status: 'menunggu_verifikasi',
+    });
+  } catch (err: any) {
+    console.error('Error upload bukti addon:', err);
+    return c.json({ error: 'Gagal mengunggah bukti: ' + err.message }, 500);
+  }
+});
+
+/**
  * GET /api/peserta/status-grup
  * Cek status pendaftaran dan tiket grup berdasarkan nomor WhatsApp PIC
  */

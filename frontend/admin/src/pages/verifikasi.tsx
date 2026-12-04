@@ -26,6 +26,47 @@ interface AddonPesanan {
   subtotal: number;
 }
 
+interface AddonOrderItem {
+  id: string;
+  order_id: string;
+  addon_id: string;
+  nama_item: string;
+  qty: number;
+  harga_satuan: number;
+  subtotal: number;
+}
+
+interface AddonOrder {
+  id: string;
+  grup_id: string;
+  order_token: string;
+  total: number;
+  bukti_url: string | null;
+  status: 'menunggu_pembayaran' | 'menunggu_verifikasi' | 'lunas' | 'ditolak';
+  nominal_dibayar: number | null;
+  selisih_bayar: number;
+  alasan_tolak: string | null;
+  catatan: string | null;
+  created_by: string | null;
+  created_at: string;
+  paid_at: string | null;
+  confirmed_at: string | null;
+  confirmed_by: string | null;
+  items: AddonOrderItem[];
+  pic_nama?: string;
+  pic_whatsapp?: string;
+  nomor_grup?: string | null;
+}
+
+interface CatalogAddonItem {
+  id: string;
+  nama: string;
+  deskripsi: string | null;
+  harga: number;
+  aktif: number;
+  kategori?: string;
+}
+
 interface Grup {
   id: string;
   tipe: 'keluarga' | 'non_keluarga';
@@ -50,6 +91,7 @@ interface Grup {
   nomor_grup: string | null;
   anggota: Anggota[];
   addons?: AddonPesanan[];
+  addon_orders?: AddonOrder[];
 }
 
 interface DompetOpt {
@@ -110,19 +152,32 @@ export function Verifikasi() {
   const detailId = searchParams.get('id');
 
   const [grup, setGrup] = useState<Grup[]>([]);
+  const [addonOrders, setAddonOrders] = useState<AddonOrder[]>([]);
+  const [activeTab, setActiveTab] = useState<'grup' | 'addon'>('grup');
   const [filter, setFilter] = useState<string>('semua');
   const [showFilter, setShowFilter] = useState(false);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  const [waModal, setWaModal] = useState<{ waUrl: string; nama: string; kodeAkses?: string } | null>(null);
+  const [waModal, setWaModal] = useState<{ waUrl: string; nama: string; kodeAkses?: string; title?: string; subtitle?: string } | null>(null);
   const [batalLunasModal, setBatalLunasModal] = useState<Grup | null>(null);
   const [hapusModal, setHapusModal] = useState<Grup | null>(null);
   const [konfirmasiModal, setKonfirmasiModal] = useState<Grup | null>(null);
   const [konfirmasiNominal, setKonfirmasiNominal] = useState('');
   const [konfirmasiDompet, setKonfirmasiDompet] = useState('');
   const [dompetList, setDompetList] = useState<DompetOpt[]>([]);
+
+  const [createAddonModal, setCreateAddonModal] = useState<Grup | null>(null);
+  const [catalogAddons, setCatalogAddons] = useState<CatalogAddonItem[]>([]);
+  const [addonQtyMap, setAddonQtyMap] = useState<Record<string, number>>({});
+  const [addonCatatan, setAddonCatatan] = useState('');
+  const [addonKonfirmasiModal, setAddonKonfirmasiModal] = useState<AddonOrder | null>(null);
+  const [addonKonfirmasiNominal, setAddonKonfirmasiNominal] = useState('');
+  const [addonKonfirmasiDompet, setAddonKonfirmasiDompet] = useState('');
+  const [addonTolakModal, setAddonTolakModal] = useState<AddonOrder | null>(null);
+  const [addonTolakAlasan, setAddonTolakAlasan] = useState('');
+
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
@@ -133,14 +188,36 @@ export function Verifikasi() {
 
   useEffect(() => {
     fetchGrup(false);
-    const interval = setInterval(() => fetchGrup(true), 5000);
-    const handleFocus = () => fetchGrup(true);
+    fetchAddonOrders();
+    const interval = setInterval(() => {
+      fetchGrup(true);
+      fetchAddonOrders();
+    }, 5000);
+    const handleFocus = () => {
+      fetchGrup(true);
+      fetchAddonOrders();
+    };
     window.addEventListener('focus', handleFocus);
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
     };
   }, []);
+
+  const fetchAddonOrders = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/addon-orders`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAddonOrders(data.data || []);
+      }
+    } catch (err) {
+      console.error('Failed to fetch addon orders:', err);
+    }
+  };
 
   const fetchGrup = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -151,7 +228,14 @@ export function Verifikasi() {
       });
       if (res.ok) {
         const data = await res.json();
-        setGrup(data.data || []);
+        const incoming: Grup[] = data.data || [];
+        setGrup((prev) => {
+          const prevMap = new Map(prev.map((x) => [x.id, x]));
+          return incoming.map((g) => {
+            const old = prevMap.get(g.id);
+            return old ? { ...g, addons: old.addons, addon_orders: old.addon_orders } : g;
+          });
+        });
       }
     } catch (err) {
       console.error('Failed to fetch grup:', err);
@@ -315,6 +399,215 @@ export function Verifikasi() {
     }
   };
 
+  const refreshDetailIfOpen = async (grupId?: string) => {
+    await fetchAddonOrders();
+    if (detailId && (!grupId || detailId === grupId)) {
+      const d = await fetchGrupDetail(detailId);
+      if (d) setGrup((prev) => prev.map((x) => (x.id === detailId ? d : x)));
+    }
+  };
+
+  const openCreateAddonModal = async (g: Grup) => {
+    setCreateAddonModal(g);
+    setAddonQtyMap({});
+    setAddonCatatan('');
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/addon-items`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCatalogAddons((data.data || []).filter((i: CatalogAddonItem) => i.aktif === 1 && i.kategori === 'paket'));
+      }
+    } catch (err) {
+      console.error('Failed to load addon catalog:', err);
+    }
+  };
+
+  const submitCreateAddonOrder = async () => {
+    if (!createAddonModal) return;
+    const items = Object.entries(addonQtyMap)
+      .filter(([, qty]) => qty > 0)
+      .map(([addon_id, qty]) => ({ addon_id, qty }));
+    if (items.length === 0) {
+      setToast({ type: 'error', message: 'Pilih minimal 1 item tambahan sewa.' });
+      return;
+    }
+    setActionLoading(createAddonModal.id);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/grup/${createAddonModal.id}/addon-orders`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items, catatan: addonCatatan.trim() || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const nama = createAddonModal.pic_nama;
+        const gId = createAddonModal.id;
+        setCreateAddonModal(null);
+        await refreshDetailIfOpen(gId);
+        if (data.wa_url) {
+          setWaModal({
+            waUrl: data.wa_url,
+            nama,
+            title: 'Tagihan Tambahan Sewa Dibuat!',
+            subtitle: `Tagihan tambahan untuk ${nama} telah dibuat. Kirim link pembayaran ke WhatsApp peserta sekarang?`,
+          });
+        } else {
+          setToast({ type: 'success', message: 'Tagihan tambahan sewa berhasil dibuat.' });
+        }
+      } else {
+        setToast({ type: 'error', message: data.error || 'Gagal membuat tagihan tambahan.' });
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Terjadi kesalahan saat membuat tagihan tambahan.' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleAddonWaLink = async (order: AddonOrder, jenis: 'tagihan' | 'lunas') => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/addon-orders/${order.id}/wa-link?jenis=${jenis}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.wa_url) {
+        window.open(data.wa_url, '_blank');
+      } else {
+        setToast({ type: 'error', message: data.error || 'Gagal membuat link WA.' });
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Gagal membuat link WA.' });
+    }
+  };
+
+  const openAddonKonfirmasi = async (order: AddonOrder) => {
+    setAddonKonfirmasiNominal(String(order.total || 0));
+    setAddonKonfirmasiModal(order);
+    const dList = await fetchDompet();
+    const defDompet = dList.find((d) => d.jenis === 'rekening') || dList[0];
+    setAddonKonfirmasiDompet(defDompet?.id || '');
+  };
+
+  const submitAddonKonfirmasi = async () => {
+    if (!addonKonfirmasiModal) return;
+    const nominal = parseInt(String(addonKonfirmasiNominal).replace(/\D/g, ''), 10);
+    if (!nominal || nominal <= 0) {
+      setToast({ type: 'error', message: 'Nominal diterima harus lebih dari 0.' });
+      return;
+    }
+    setActionLoading(addonKonfirmasiModal.id);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/addon-orders/${addonKonfirmasiModal.id}/konfirmasi`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nominal_dibayar: nominal,
+          dompet_id: addonKonfirmasiDompet || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const gId = addonKonfirmasiModal.grup_id;
+        const nama = addonKonfirmasiModal.pic_nama || 'Peserta';
+        setAddonKonfirmasiModal(null);
+        await refreshDetailIfOpen(gId);
+        if (data.wa_url) {
+          setWaModal({
+            waUrl: data.wa_url,
+            nama,
+            title: 'Tambahan Sewa Dikonfirmasi Lunas!',
+            subtitle: `Pembayaran tambahan sewa untuk ${nama} telah dicatat ke kas. Kirim konfirmasi ke WhatsApp peserta?`,
+          });
+        } else {
+          setToast({ type: 'success', message: 'Tambahan sewa dikonfirmasi lunas.' });
+        }
+      } else {
+        setToast({ type: 'error', message: data.error || 'Gagal mengonfirmasi order tambahan.' });
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Terjadi kesalahan saat konfirmasi order tambahan.' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const submitAddonTolak = async () => {
+    if (!addonTolakModal) return;
+    setActionLoading(addonTolakModal.id);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/addon-orders/${addonTolakModal.id}/tolak`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alasan_tolak: addonTolakAlasan.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const gId = addonTolakModal.grup_id;
+        setAddonTolakModal(null);
+        setAddonTolakAlasan('');
+        await refreshDetailIfOpen(gId);
+        setToast({ type: 'success', message: 'Bukti tambahan sewa ditolak.' });
+      } else {
+        setToast({ type: 'error', message: data.error || 'Gagal menolak order tambahan.' });
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Terjadi kesalahan saat menolak order tambahan.' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleAddonBatalLunas = async (order: AddonOrder) => {
+    setActionLoading(order.id);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/addon-orders/${order.id}/batal-lunas`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        await refreshDetailIfOpen(order.grup_id);
+        setToast({ type: 'success', message: 'Status lunas order tambahan dibatalkan & jurnal pembalik dicatat.' });
+      } else {
+        setToast({ type: 'error', message: data.error || 'Gagal membatalkan lunas order tambahan.' });
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Terjadi kesalahan.' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleAddonHapus = async (order: AddonOrder) => {
+    setActionLoading(order.id);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/addon-orders/${order.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        await refreshDetailIfOpen(order.grup_id);
+        setToast({ type: 'success', message: 'Tagihan tambahan berhasil dihapus.' });
+      } else {
+        setToast({ type: 'error', message: data.error || 'Gagal menghapus tagihan tambahan.' });
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Terjadi kesalahan.' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const renderModals = () => (
     <>
       {waModal && (
@@ -329,10 +622,14 @@ export function Verifikasi() {
               <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase tracking-wider mb-1">
                 Proses 2: Kirim Tiket WA
               </span>
-              <h3 className="text-base font-black text-slate-900">Pembayaran Dikonfirmasi Lunas!</h3>
+              <h3 className="text-base font-black text-slate-900">{waModal.title || 'Pembayaran Dikonfirmasi Lunas!'}</h3>
               <p className="text-xs text-slate-500 leading-relaxed mt-1">
-                Grup <strong className="text-slate-800">{waModal.nama}</strong> telah lunas dan QR Code diterbitkan. Kirim
-                pesan WA lunas berisi kode akses untuk cek status &amp; QR Code sekarang?
+                {waModal.subtitle || (
+                  <>
+                    Grup <strong className="text-slate-800">{waModal.nama}</strong> telah lunas dan QR Code diterbitkan. Kirim
+                    pesan WA lunas berisi kode akses untuk cek status &amp; QR Code sekarang?
+                  </>
+                )}
               </p>
             </div>
             {waModal.kodeAkses && (
@@ -520,6 +817,188 @@ export function Verifikasi() {
         </div>
       )}
 
+      {createAddonModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div>
+              <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-[#06305d]">Tambahan Sewa Susulan</span>
+              <h3 className="text-base font-black text-slate-900">Buat Tagihan Tambahan Sewa</h3>
+              <p className="text-xs text-slate-500">PIC: <strong className="text-slate-800">{createAddonModal.pic_nama}</strong></p>
+            </div>
+
+            <div className="space-y-2">
+              {catalogAddons.length === 0 ? (
+                <p className="text-xs text-slate-400 italic p-3 bg-slate-50 rounded-xl text-center">Belum ada paket sewa aktif.</p>
+              ) : (
+                catalogAddons.map((item) => {
+                  const qty = addonQtyMap[item.id] || 0;
+                  return (
+                    <div key={item.id} className="flex items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">{item.nama}</p>
+                        {item.deskripsi && (
+                          <p className="text-[11px] text-slate-500 truncate">{item.deskripsi}</p>
+                        )}
+                        <p className="text-[11px] text-slate-600 font-mono font-semibold">{formatRupiah(item.harga)}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setAddonQtyMap((prev) => ({ ...prev, [item.id]: Math.max(0, (prev[item.id] || 0) - 1) }))}
+                          className="w-7 h-7 rounded-lg bg-white border border-slate-200 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <span className="w-6 text-center text-xs font-black font-mono">{qty}</span>
+                        <button
+                          type="button"
+                          onClick={() => setAddonQtyMap((prev) => ({ ...prev, [item.id]: (prev[item.id] || 0) + 1 }))}
+                          className="w-7 h-7 rounded-lg bg-[#06305d] text-white font-bold hover:bg-[#0a4583] cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <label className="block text-xs font-bold text-slate-600">
+              Catatan (Opsional)
+              <input
+                type="text"
+                placeholder="Misal: Tambah 1 tenda karena keluarga ikut"
+                value={addonCatatan}
+                onChange={(e) => setAddonCatatan(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800"
+              />
+            </label>
+
+            <div className="bg-slate-900 text-white rounded-2xl p-3.5 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-300">Total Tagihan Tambahan</span>
+              <span className="text-base font-black text-amber-400 font-mono">
+                {formatRupiah(
+                  catalogAddons.reduce((sum, item) => sum + item.harga * (addonQtyMap[item.id] || 0), 0)
+                )}
+              </span>
+            </div>
+
+            <div className="flex gap-2.5">
+              <button type="button" onClick={() => setCreateAddonModal(null)} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer">
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={submitCreateAddonOrder}
+                disabled={actionLoading === createAddonModal.id}
+                className="flex-1 py-2.5 bg-[#06305d] hover:bg-[#0a4583] text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50 cursor-pointer"
+              >
+                {actionLoading === createAddonModal.id ? 'Menyimpan...' : 'Buat Tagihan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {addonKonfirmasiModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-emerald-100 space-y-3">
+            <div>
+              <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-emerald-700">Verifikasi Tambahan Sewa</span>
+              <h3 className="text-base font-black text-slate-900">Konfirmasi Lunas Tambahan Sewa</h3>
+              <p className="text-xs text-slate-500">Order: <span className="font-mono font-bold text-slate-700">{addonKonfirmasiModal.id}</span></p>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl p-3 text-xs space-y-1 border border-slate-100">
+              <div className="flex justify-between"><span className="text-slate-500">Total Tagihan Tambahan</span><span className="font-bold text-slate-800">{formatRupiah(addonKonfirmasiModal.total)}</span></div>
+            </div>
+
+            <label className="block text-xs font-bold text-slate-600">
+              Nominal Pembayaran (Sesuai Bukti Transfer)
+              <input
+                type="text"
+                inputMode="numeric"
+                value={addonKonfirmasiNominal}
+                onChange={(e) => setAddonKonfirmasiNominal(e.target.value.replace(/\D/g, ''))}
+                className="mt-1 w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800"
+              />
+            </label>
+
+            {(() => {
+              const nom = parseInt(String(addonKonfirmasiNominal).replace(/\D/g, ''), 10) || 0;
+              const selisih = nom - (addonKonfirmasiModal.total || 0);
+              if (!nom) return null;
+              if (selisih < 0) return <p className="text-[11px] font-semibold text-rose-600">⚠ Kurang {formatRupiah(Math.abs(selisih))} dari tagihan.</p>;
+              if (selisih > 0) return <p className="text-[11px] font-semibold text-amber-600">ℹ Lebih {formatRupiah(selisih)} dicatat ke pos Kelebihan Bayar.</p>;
+              return <p className="text-[11px] font-semibold text-emerald-600">✓ Nominal sesuai tagihan.</p>;
+            })()}
+
+            <label className="block text-xs font-bold text-slate-600">
+              Dompet Tujuan
+              <select
+                value={addonKonfirmasiDompet}
+                onChange={(e) => setAddonKonfirmasiDompet(e.target.value)}
+                className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
+              >
+                <option value="">-- Pilih Dompet --</option>
+                {dompetList.map((d) => (
+                  <option key={d.id} value={d.id}>{d.nama}</option>
+                ))}
+              </select>
+            </label>
+
+            <div className="flex gap-2.5 pt-1">
+              <button type="button" onClick={() => setAddonKonfirmasiModal(null)} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer">
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={submitAddonKonfirmasi}
+                disabled={actionLoading === addonKonfirmasiModal.id}
+                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50 cursor-pointer"
+              >
+                {actionLoading === addonKonfirmasiModal.id ? 'Memproses...' : 'Konfirmasi Lunas'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {addonTolakModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-rose-100 space-y-4">
+            <div>
+              <h3 className="text-base font-black text-slate-900">Tolak Bukti Tambahan Sewa</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Peserta dapat mengunggah ulang bukti transfer setelah ditolak.</p>
+            </div>
+            <label className="block text-xs font-bold text-slate-600">
+              Alasan Penolakan
+              <input
+                type="text"
+                placeholder="Misal: Nominal tidak sesuai atau gambar buram"
+                value={addonTolakAlasan}
+                onChange={(e) => setAddonTolakAlasan(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800"
+              />
+            </label>
+            <div className="flex gap-2.5">
+              <button type="button" onClick={() => setAddonTolakModal(null)} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer">
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={submitAddonTolak}
+                disabled={actionLoading === addonTolakModal.id}
+                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50 cursor-pointer"
+              >
+                {actionLoading === addonTolakModal.id ? 'Memproses...' : 'Tolak'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div className="fixed top-6 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">
           <div
@@ -550,7 +1029,16 @@ export function Verifikasi() {
   // VIEW: DETAIL GRUP (list anggota + add-on + bukti transfer + tindakan)
   // =========================================================================
   if (detailId) {
-    const selectedGrup = grup.find((g) => g.id === detailId) || null;
+    const baseGrup = grup.find((g) => g.id === detailId) || null;
+    const groupAddonOrders = addonOrders.filter((o) => o.grup_id === detailId);
+    const selectedGrup = baseGrup
+      ? {
+          ...baseGrup,
+          addon_orders: baseGrup.addon_orders && baseGrup.addon_orders.length >= groupAddonOrders.length
+            ? baseGrup.addon_orders
+            : groupAddonOrders,
+        }
+      : null;
 
     return (
       <DetailGrupView
@@ -563,6 +1051,15 @@ export function Verifikasi() {
         onHapus={(g) => setHapusModal(g)}
         onBatalLunas={handleBatalLunas}
         onKirimWa={handleKirimWa}
+        onOpenCreateAddon={openCreateAddonModal}
+        onAddonKonfirmasi={openAddonKonfirmasi}
+        onAddonTolak={(ord) => {
+          setAddonTolakAlasan('');
+          setAddonTolakModal(ord);
+        }}
+        onAddonBatalLunas={handleAddonBatalLunas}
+        onAddonWaLink={handleAddonWaLink}
+        onAddonHapus={handleAddonHapus}
         onRefreshDetail={async (id) => {
           const d = await fetchGrupDetail(id);
           if (d) {
@@ -589,6 +1086,19 @@ export function Verifikasi() {
     return matchFilter && matchSearch;
   });
 
+  const pendingAddonCount = addonOrders.filter((o) => o.status === 'menunggu_verifikasi').length;
+  const filteredAddons = addonOrders.filter((o) => {
+    const matchFilter = filter === 'semua' || o.status === filter;
+    const q = search.toLowerCase();
+    const matchSearch =
+      search === '' ||
+      (o.pic_nama || '').toLowerCase().includes(q) ||
+      (o.pic_whatsapp || '').includes(q) ||
+      o.id.toLowerCase().includes(q) ||
+      o.grup_id.toLowerCase().includes(q);
+    return matchFilter && matchSearch;
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -598,6 +1108,31 @@ export function Verifikasi() {
             Tinjau pendaftaran per grup/keluarga, verifikasi bukti transfer, dan terbitkan tiket QR.
           </p>
         </div>
+      </div>
+
+      {/* TAB: Pendaftaran Grup vs Tambahan Sewa */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab('grup')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            activeTab === 'grup' ? 'bg-[#06305d] text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          Pendaftaran Grup ({grup.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('addon')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-2 ${
+            activeTab === 'addon' ? 'bg-[#06305d] text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <span>Tambahan Sewa ({addonOrders.length})</span>
+          {pendingAddonCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">{pendingAddonCount}</span>
+          )}
+        </button>
       </div>
 
       {/* SEARCH & FILTER BAR */}
@@ -732,7 +1267,59 @@ export function Verifikasi() {
       )}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        {loading ? (
+        {activeTab === 'addon' ? (
+          filteredAddons.length === 0 ? (
+            <div className="text-center py-16 text-slate-400 space-y-1">
+              <p className="text-2xl">⛺</p>
+              <p className="text-sm font-semibold text-slate-700">Belum ada tagihan tambahan sewa</p>
+              <p className="text-xs">Buka detail grup yang sudah lunas untuk menambahkan sewa tenda/perlengkapan.</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {filteredAddons.map((ord) => (
+                <div
+                  key={ord.id}
+                  onClick={() => setSearchParams({ id: ord.grup_id })}
+                  className="p-4 hover:bg-slate-50 transition cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-slate-900 text-sm">{ord.pic_nama || ord.grup_id}</span>
+                      <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${statusBadge(ord.status)}`}>
+                        {statusLabel(ord.status)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      {ord.items.map((it) => `${it.nama_item} x${it.qty}`).join(', ')}
+                    </p>
+                    <p className="text-[11px] text-slate-400 font-mono">
+                      {ord.id} • {formatTanggal(ord.created_at)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <span className="font-black text-slate-800 text-sm font-mono mr-2">{formatRupiah(ord.total)}</span>
+                    {ord.status === 'menunggu_verifikasi' && (
+                      <button
+                        type="button"
+                        onClick={() => openAddonKonfirmasi(ord)}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        ACC
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSearchParams({ id: ord.grup_id })}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Detail
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : loading ? (
           <div className="text-center py-16 text-slate-400 space-y-2">
             <div className="inline-block animate-spin rounded-full h-7 w-7 border-3 border-[#06305d] border-t-transparent"></div>
             <p className="text-xs font-medium">Memuat data grup...</p>
@@ -835,10 +1422,34 @@ function DetailGrupView(props: {
   onHapus: (g: Grup) => void;
   onBatalLunas: (g: Grup) => void;
   onKirimWa: (g: Grup, jenis: 'undangan' | 'pengingat' | 'lunas') => void;
+  onOpenCreateAddon: (g: Grup) => void;
+  onAddonKonfirmasi: (ord: AddonOrder) => void;
+  onAddonTolak: (ord: AddonOrder) => void;
+  onAddonBatalLunas: (ord: AddonOrder) => void;
+  onAddonWaLink: (ord: AddonOrder, jenis: 'tagihan' | 'lunas') => void;
+  onAddonHapus: (ord: AddonOrder) => void;
   onRefreshDetail: (id: string) => void;
   renderModals: () => JSX.Element;
 }) {
-  const { detailId, selectedGrup, loading, actionLoading, onBack, onKonfirmasi, onHapus, onBatalLunas, onKirimWa, onRefreshDetail, renderModals } = props;
+  const {
+    detailId,
+    selectedGrup,
+    loading,
+    actionLoading,
+    onBack,
+    onKonfirmasi,
+    onHapus,
+    onBatalLunas,
+    onKirimWa,
+    onOpenCreateAddon,
+    onAddonKonfirmasi,
+    onAddonTolak,
+    onAddonBatalLunas,
+    onAddonWaLink,
+    onAddonHapus,
+    onRefreshDetail,
+    renderModals,
+  } = props;
 
   useEffect(() => {
     if (detailId) onRefreshDetail(detailId);
@@ -1087,11 +1698,18 @@ function DetailGrupView(props: {
 
           {/* Add-on */}
           <div className="bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-xs space-y-3">
-            <div className="border-b border-slate-100 pb-3">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                 <span>Item Add-on ({g.addons?.length || 0})</span>
               </h2>
+              <button
+                type="button"
+                onClick={() => onOpenCreateAddon(g)}
+                className="px-3 py-1.5 bg-[#06305d] hover:bg-[#0a4583] text-white rounded-xl text-[11px] font-bold transition cursor-pointer shrink-0"
+              >
+                + Tambah Sewa
+              </button>
             </div>
 
             {g.addons && g.addons.length > 0 ? (
@@ -1108,8 +1726,109 @@ function DetailGrupView(props: {
               </div>
             ) : (
               <p className="text-xs text-slate-400 italic bg-slate-50 p-3 rounded-xl text-center">
-                Tidak ada item add-on yang dipesan.
+                Tidak ada item add-on awal.
               </p>
+            )}
+
+            {g.addon_orders && g.addon_orders.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                  Tagihan Tambahan Sewa ({g.addon_orders.length})
+                </h3>
+                {g.addon_orders.map((ord) => (
+                  <div key={ord.id} className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-bold text-slate-500">{ord.id}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadge(ord.status)}`}>
+                        {statusLabel(ord.status)}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {ord.items.map((it) => (
+                        <div key={it.id} className="flex justify-between text-slate-700">
+                          <span>{it.nama_item} x{it.qty}</span>
+                          <span className="font-bold">{formatRupiah(it.subtotal)}</span>
+                        </div>
+                      ))}
+                    </div>
+                    {ord.catatan && <p className="text-[11px] text-slate-500 italic">Catatan: {ord.catatan}</p>}
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/70">
+                      <span className="font-bold text-slate-600">Total Tambahan</span>
+                      <span className="font-black text-slate-900">{formatRupiah(ord.total)}</span>
+                    </div>
+                    {ord.bukti_url && (
+                      <a
+                        href={`${API_URL}${ord.bukti_url}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#06305d] hover:underline"
+                      >
+                        Lihat Bukti Transfer ↗
+                      </a>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {ord.status !== 'lunas' && (
+                        <button
+                          type="button"
+                          onClick={() => onAddonWaLink(ord, 'tagihan')}
+                          className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold cursor-pointer"
+                        >
+                          Kirim Link WA
+                        </button>
+                      )}
+                      {ord.status === 'menunggu_verifikasi' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={actionLoading === ord.id}
+                            onClick={() => onAddonKonfirmasi(ord)}
+                            className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            ACC Lunas
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionLoading === ord.id}
+                            onClick={() => onAddonTolak(ord)}
+                            className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Tolak
+                          </button>
+                        </>
+                      )}
+                      {ord.status === 'lunas' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onAddonWaLink(ord, 'lunas')}
+                            className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold cursor-pointer"
+                          >
+                            Kirim WA Lunas
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionLoading === ord.id}
+                            onClick={() => onAddonBatalLunas(ord)}
+                            className="px-2.5 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Batalkan Lunas
+                          </button>
+                        </>
+                      )}
+                      {ord.status !== 'lunas' && (
+                        <button
+                          type="button"
+                          disabled={actionLoading === ord.id}
+                          onClick={() => onAddonHapus(ord)}
+                          className="px-2.5 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>

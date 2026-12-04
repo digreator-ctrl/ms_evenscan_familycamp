@@ -160,6 +160,7 @@ CREATE TABLE IF NOT EXISTS kas_transaksi (
     nominal INTEGER NOT NULL,
     keterangan TEXT,
     grup_id TEXT,
+    addon_order_id TEXT,
     nota_url TEXT,
     reversal_of TEXT,
     dibatalkan INTEGER NOT NULL DEFAULT 0,
@@ -188,6 +189,38 @@ CREATE TABLE IF NOT EXISTS wa_templates (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 12. Order Tambahan Sewa / Add-on Susulan (Admin-initiated untuk grup yang sudah terdaftar/lunas)
+CREATE TABLE IF NOT EXISTS addon_orders (
+    id TEXT PRIMARY KEY,
+    grup_id TEXT NOT NULL,
+    order_token TEXT NOT NULL UNIQUE,
+    total INTEGER NOT NULL DEFAULT 0,
+    bukti_url TEXT,
+    status TEXT NOT NULL DEFAULT 'menunggu_pembayaran' CHECK(status IN ('menunggu_pembayaran', 'menunggu_verifikasi', 'lunas', 'ditolak')),
+    nominal_dibayar INTEGER,
+    selisih_bayar INTEGER NOT NULL DEFAULT 0,
+    alasan_tolak TEXT,
+    catatan TEXT,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    paid_at DATETIME,
+    confirmed_at DATETIME,
+    confirmed_by TEXT,
+    FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS addon_order_items (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    addon_id TEXT NOT NULL,
+    nama_item TEXT NOT NULL,
+    qty INTEGER NOT NULL DEFAULT 1,
+    harga_satuan INTEGER NOT NULL DEFAULT 0,
+    subtotal INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (order_id) REFERENCES addon_orders(id) ON DELETE CASCADE,
+    FOREIGN KEY (addon_id) REFERENCES addon_items(id)
+);
+
 -- ============================================================
 -- INDEKS
 -- ============================================================
@@ -207,3 +240,8 @@ CREATE INDEX IF NOT EXISTS idx_kas_transaksi_pos ON kas_transaksi(pos_id);
 CREATE INDEX IF NOT EXISTS idx_kas_transaksi_grup ON kas_transaksi(grup_id);
 CREATE INDEX IF NOT EXISTS idx_scan_log_anggota ON scan_log(anggota_id);
 CREATE INDEX IF NOT EXISTS idx_scan_log_grup ON scan_log(grup_id);
+CREATE INDEX IF NOT EXISTS idx_kas_transaksi_addon_order ON kas_transaksi(addon_order_id);
+CREATE INDEX IF NOT EXISTS idx_addon_orders_grup ON addon_orders(grup_id);
+CREATE INDEX IF NOT EXISTS idx_addon_orders_token ON addon_orders(order_token);
+CREATE INDEX IF NOT EXISTS idx_addon_orders_status ON addon_orders(status);
+CREATE INDEX IF NOT EXISTS idx_addon_order_items_order ON addon_order_items(order_id);

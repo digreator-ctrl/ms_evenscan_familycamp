@@ -21,6 +21,7 @@
     "deploy:peserta": "pnpm build:peserta && pnpm --filter backend exec wrangler pages deploy ../frontend/peserta/dist --project-name=ms-evenscan-familycamp-peserta --commit-dirty=true",
     "deploy:admin": "pnpm build:admin && pnpm --filter backend exec wrangler pages deploy ../frontend/admin/dist --project-name=ms-evenscan-familycamp-admin --commit-dirty=true",
     "deploy:all": "pnpm deploy:backend && pnpm deploy:peserta && pnpm deploy:admin",
+    "db:migrate:remote": "pnpm --filter backend exec wrangler d1 execute evenscan-familycamp-db --remote --file=./src/db/schema.sql",
     "seed:admin": "pnpm --filter backend seed:admin"
   },
   "devDependencies": {

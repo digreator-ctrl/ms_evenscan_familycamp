@@ -277,6 +277,15 @@ function tambahKeBreakdown(target: PesertaBreakdown, usia: unknown, gender: Gend
   if (gender === 'akhwat') row.akhwat++;
 }
 
+function normalizeFasilitasNama(nama: string): string {
+  const n = nama.toLowerCase();
+  if (n.includes('tenda')) return 'Tenda';
+  if (n.includes('matras')) return 'Matras';
+  if (n.includes('sleeping') || n.includes('kantong tidur')) return 'Sleeping Bag';
+  if (n.includes('lampu')) return 'Lampu Tenda';
+  return nama.charAt(0).toUpperCase() + nama.slice(1);
+}
+
 function dashboardKosong() {
   return {
     pembayaran: {
@@ -301,6 +310,13 @@ function dashboardKosong() {
       ) as Record<string, { sudah: number; belum: number; total: number; persentase: number }>,
     },
     persentase_kehadiran: { terhadap_semua_terdaftar: 0, terhadap_lunas: 0 },
+    sewa: {
+      total_grup: 0,
+      total_qty: 0,
+      total_nominal: 0,
+      per_paket: [] as { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }[],
+      rekap_fasilitas: [] as { nama: string; total: number }[],
+    },
     generated_at: new Date().toISOString(),
   };
 }
@@ -443,6 +459,92 @@ absensiRoutes.get('/dashboard', async (c) => {
         persentase: total > 0 ? Math.round((sudah / total) * 100) : 0,
       };
     }
+
+    // 5. Sewa perlengkapan (add-on / paket sewa): per paket jumlah grup & rekap fasilitas
+    const [itemsRes, pendaftaranAddonsRes, addonOrderItemsRes] = await Promise.all([
+      db
+        .prepare(`SELECT id, nama, kategori, fasilitas, harga FROM addon_items WHERE aktif = 1`)
+        .all<{ id: string; nama: string; kategori: string | null; fasilitas: string | null; harga: number }>(),
+      db
+        .prepare(`SELECT grup_id, addon_id, qty, subtotal FROM pendaftaran_addons`)
+        .all<{ grup_id: string; addon_id: string; qty: number; subtotal: number }>(),
+      db
+        .prepare(`
+          SELECT oi.addon_id, oi.qty, oi.subtotal, o.grup_id
+          FROM addon_order_items oi
+          JOIN addon_orders o ON o.id = oi.order_id
+        `)
+        .all<{ addon_id: string; qty: number; subtotal: number; grup_id: string }>(),
+    ]);
+
+    const itemMap = new Map<string, { nama: string; kategori: string | null; fasilitas: string | null; harga: number }>();
+    for (const it of itemsRes.results || []) itemMap.set(it.id, it);
+
+    type SewaAgregasi = { grup: Set<string>; qty: number; nominal: number };
+    const perAddon = new Map<string, SewaAgregasi>();
+
+    const tambahSewa = (grupId: string, addonId: string, qty: number, nominal: number) => {
+      if (!grupId || !addonId) return;
+      let ag = perAddon.get(addonId);
+      if (!ag) {
+        ag = { grup: new Set(), qty: 0, nominal: 0 };
+        perAddon.set(addonId, ag);
+      }
+      ag.grup.add(grupId);
+      ag.qty += Number(qty) || 0;
+      ag.nominal += Number(nominal) || 0;
+    };
+
+    for (const row of pendaftaranAddonsRes.results || []) tambahSewa(row.grup_id, row.addon_id, row.qty, row.subtotal);
+    for (const row of addonOrderItemsRes.results || []) tambahSewa(row.grup_id, row.addon_id, row.qty, row.subtotal);
+
+    const fasilitasTotal = new Map<string, number>();
+    const perPaket: Array<{ id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }> = [];
+    const totalGrupSewa = new Set<string>();
+    let totalQtySewa = 0;
+    let totalNominalSewa = 0;
+
+    for (const [addonId, ag] of perAddon) {
+      const item = itemMap.get(addonId);
+      if (!item) continue;
+
+      for (const g of ag.grup) totalGrupSewa.add(g);
+      totalQtySewa += ag.qty;
+      totalNominalSewa += ag.nominal;
+
+      if (item.kategori === 'paket') {
+        perPaket.push({
+          id: addonId,
+          nama: item.nama,
+          jumlah_grup: ag.grup.size,
+          total_qty: ag.qty,
+          total_nominal: ag.nominal,
+        });
+      }
+
+      if (item.fasilitas) {
+        for (const seg of item.fasilitas.split('|')) {
+          const m = seg.trim().match(/^(\d+)\s+(.+)$/);
+          if (!m) continue;
+          const fQty = Number(m[1]) || 0;
+          const fNama = normalizeFasilitasNama(m[2]);
+          fasilitasTotal.set(fNama, (fasilitasTotal.get(fNama) || 0) + fQty * ag.qty);
+        }
+      }
+    }
+
+    perPaket.sort((a, b) => b.jumlah_grup - a.jumlah_grup || b.total_qty - a.total_qty);
+    const rekapFasilitas = Array.from(fasilitasTotal.entries())
+      .map(([nama, total]) => ({ nama, total }))
+      .sort((a, b) => b.total - a.total);
+
+    hasil.sewa = {
+      total_grup: totalGrupSewa.size,
+      total_qty: totalQtySewa,
+      total_nominal: totalNominalSewa,
+      per_paket: perPaket,
+      rekap_fasilitas: rekapFasilitas,
+    };
 
     // 4. Persentase kehadiran
     hasil.persentase_kehadiran.terhadap_semua_terdaftar =

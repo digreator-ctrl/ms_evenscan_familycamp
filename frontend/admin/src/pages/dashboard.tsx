@@ -54,6 +54,13 @@ interface DashboardData {
     terhadap_semua_terdaftar: number;
     terhadap_lunas: number;
   };
+  sewa: {
+    total_grup: number;
+    total_qty: number;
+    total_nominal: number;
+    per_paket: { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }[];
+    rekap_fasilitas: { nama: string; total: number }[];
+  };
   generated_at: string;
 }
 
@@ -90,12 +97,13 @@ const TONE_KELAS = {
 
 type Tone = keyof typeof TONE_KELAS;
 
-type Tab = 'pembayaran' | 'peserta' | 'kehadiran';
+type Tab = 'pembayaran' | 'peserta' | 'kehadiran' | 'sewa';
 
 const TAB_LIST: { id: Tab; label: string }[] = [
   { id: 'pembayaran', label: 'Pembayaran & Grup' },
   { id: 'peserta', label: 'Peserta' },
   { id: 'kehadiran', label: 'Kehadiran & Konsumsi' },
+  { id: 'sewa', label: 'Sewa Perlengkapan' },
 ];
 
 function buatKategoriKosong(): Record<string, KategoriBreakdown> {
@@ -133,12 +141,19 @@ function dashboardKosong(): DashboardData {
       ),
     },
     persentase_kehadiran: { terhadap_semua_terdaftar: 0, terhadap_lunas: 0 },
+    sewa: {
+      total_grup: 0,
+      total_qty: 0,
+      total_nominal: 0,
+      per_paket: [],
+      rekap_fasilitas: [],
+    },
     generated_at: new Date().toISOString(),
   };
 }
 
 function tabDariUrl(raw: string | null): Tab {
-  return raw === 'peserta' || raw === 'kehadiran' ? raw : 'pembayaran';
+  return raw === 'peserta' || raw === 'kehadiran' || raw === 'sewa' ? raw : 'pembayaran';
 }
 
 function formatRupiah(n: number): string {
@@ -305,7 +320,7 @@ export function Dashboard() {
     setSearchParams({ tab: next }, { replace: true });
   };
 
-  const { pembayaran, peserta, konsumsi, persentase_kehadiran } = data;
+  const { pembayaran, peserta, konsumsi, persentase_kehadiran, sewa } = data;
 
   const kartuPembayaran: { label: string; hint: string; row: PembayaranRow; tone: Tone }[] = [
     {
@@ -470,6 +485,112 @@ export function Dashboard() {
         <div className="space-y-6">
           <BlokPeserta title="Peserta Terdaftar" data={peserta.terdaftar} tone="white" />
           <BlokPeserta title="Hadir (Check-in)" data={peserta.hadir} tone="emerald" />
+        </div>
+      )}
+
+      {/* Tab 4 — Sewa Perlengkapan */}
+      {tab === 'sewa' && (
+        <div className="space-y-6">
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Rekap Sewa Perlengkapan</h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Grup yang menyewa paket/satuan perlengkapan kamp
+                </p>
+              </div>
+              <div className="text-right text-xs text-slate-500">
+                <p>
+                  <span className="font-bold text-slate-700">{sewa.total_grup}</span>{' '}
+                  grup sewa
+                </p>
+                <p>
+                  <span className="font-bold text-slate-700">{sewa.total_qty}</span> item{' '}
+                  <span className="text-slate-400">•</span>{' '}
+                  {formatRupiah(sewa.total_nominal)}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* KPI strip */}
+          <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            <StatCard label="Grup Sewa" value={sewa.total_grup} hint="Grup minimal 1 sewa perlengkapan" tone="sky" />
+            <StatCard label="Total Item" value={sewa.total_qty} hint="Jumlah qty sewa (paket + satuan)" tone="white" />
+            <StatCard
+              label="Total Nilai Sewa"
+              value={formatRupiah(sewa.total_nominal)}
+              hint="Subtotal seluruh sewa perlengkapan"
+              tone="emerald"
+            />
+          </section>
+
+          {/* Per paket */}
+          {sewa.per_paket.length > 0 ? (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Sewa per Paket</h2>
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="text-left font-bold px-3 py-2">Paket</th>
+                      <th className="text-right font-bold px-3 py-2">Grup</th>
+                      <th className="text-right font-bold px-3 py-2">Qty</th>
+                      <th className="text-right font-bold px-3 py-2">Nilai</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {sewa.per_paket.map((p) => (
+                      <tr key={p.id} className="text-slate-700">
+                        <td className="px-3 py-2 font-medium">{p.nama}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{p.jumlah_grup} grup</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{p.total_qty}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatRupiah(p.total_nominal)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-slate-50 font-bold text-slate-900">
+                    <tr>
+                      <td className="px-3 py-2">Total</td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {sewa.per_paket.reduce((acc, p) => acc + p.jumlah_grup, 0)} grup
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {sewa.per_paket.reduce((acc, p) => acc + p.total_qty, 0)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatRupiah(
+                          sewa.per_paket.reduce((acc, p) => acc + p.total_nominal, 0)
+                        )}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center">
+              <p className="text-xs text-slate-500">Belum ada data sewa paket perlengkapan.</p>
+            </div>
+          )}
+
+          {/* Rekap fasilitas */}
+          {sewa.rekap_fasilitas.length > 0 ? (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Rincian Fasilitas Paket</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                {sewa.rekap_fasilitas.map((f) => (
+                  <StatCard
+                    key={f.nama}
+                    label={f.nama}
+                    value={f.total}
+                    hint="Total dari seluruh paket yang disewa"
+                    tone="slate"
+                  />
+                ))}
+              </div>
+            </section>
+          ) : null}
         </div>
       )}
 

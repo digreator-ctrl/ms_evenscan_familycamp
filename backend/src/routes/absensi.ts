@@ -476,7 +476,7 @@ absensiRoutes.get('/dashboard', async (c) => {
         .all<{ grup_id: string; addon_id: string; qty: number; subtotal: number; grup_status: string }>(),
       db
         .prepare(`
-          SELECT oi.grup_id, oi.addon_id, oi.qty, oi.subtotal, g.status as grup_status
+          SELECT o.grup_id, oi.addon_id, oi.qty, oi.subtotal, g.status as grup_status
           FROM addon_order_items oi
           JOIN addon_orders o ON o.id = oi.order_id
           JOIN pendaftaran_grup g ON g.id = o.grup_id

@@ -63,7 +63,7 @@ interface DashboardData {
       total_nominal: number;
       per_status: { status: string; total_qty: number; total_nominal: number }[];
     };
-    per_paket: { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }[];
+    per_paket: { id: string; nama: string; harga?: number; jumlah_grup: number; total_qty: number; total_nominal: number }[];
     rekap_fasilitas: { nama: string; total: number }[];
     tenda_per_status: { status: string; total: number }[];
   };
@@ -596,18 +596,6 @@ export function Dashboard() {
             );
           })()}
 
-          {/* KPI strip */}
-          <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-            <StatCard label="Grup Sewa" value={sewa.total_grup} hint="Grup minimal 1 sewa perlengkapan" tone="sky" />
-            <StatCard label="Total Item" value={sewa.total_qty} hint="Jumlah qty sewa (paket + satuan)" tone="white" />
-            <StatCard
-              label="Total Nilai Sewa"
-              value={formatRupiah(sewa.total_nominal)}
-              hint="Subtotal seluruh sewa perlengkapan"
-              tone="emerald"
-            />
-          </section>
-
           {/* Per paket (Lunas saja) */}
           {sewa.per_paket.length > 0 ? (
             <section className="space-y-2.5">
@@ -620,30 +608,31 @@ export function Dashboard() {
                   <thead className="bg-slate-50 text-slate-600">
                     <tr>
                       <th className="text-left font-bold px-3 py-2">Paket</th>
-                      <th className="text-right font-bold px-3 py-2">Grup</th>
                       <th className="text-right font-bold px-3 py-2">Qty</th>
+                      <th className="text-right font-bold px-3 py-2">Harga Paket</th>
                       <th className="text-right font-bold px-3 py-2">Nilai</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {sewa.per_paket.map((p) => (
-                      <tr key={p.id} className="text-slate-700">
-                        <td className="px-3 py-2 font-medium">{p.nama}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{p.jumlah_grup} grup</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{p.total_qty}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{formatRupiah(p.total_nominal)}</td>
-                      </tr>
-                    ))}
+                    {sewa.per_paket.map((p) => {
+                      const hargaPaket = p.harga ?? (p.total_qty > 0 ? Math.round(p.total_nominal / p.total_qty) : 0);
+                      return (
+                        <tr key={p.id} className="text-slate-700">
+                          <td className="px-3 py-2 font-medium">{p.nama}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{p.total_qty}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{formatRupiah(hargaPaket)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{formatRupiah(p.total_nominal)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                   <tfoot className="bg-slate-50 font-bold text-slate-900">
                     <tr>
                       <td className="px-3 py-2">Total</td>
                       <td className="px-3 py-2 text-right tabular-nums">
-                        {sewa.per_paket.reduce((acc, p) => acc + p.jumlah_grup, 0)} grup
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">
                         {sewa.per_paket.reduce((acc, p) => acc + p.total_qty, 0)}
                       </td>
+                      <td className="px-3 py-2 text-right text-slate-400">-</td>
                       <td className="px-3 py-2 text-right tabular-nums">
                         {formatRupiah(
                           sewa.per_paket.reduce((acc, p) => acc + p.total_nominal, 0)

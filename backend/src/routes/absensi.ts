@@ -323,7 +323,7 @@ function dashboardKosong() {
           { status: 'menunggu_pembayaran', total_qty: 0, total_nominal: 0 },
         ] as { status: string; total_qty: number; total_nominal: number }[],
       },
-      per_paket: [] as { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }[],
+      per_paket: [] as { id: string; nama: string; harga: number; jumlah_grup: number; total_qty: number; total_nominal: number }[],
       rekap_fasilitas: [] as { nama: string; total: number }[],
       tenda_per_status: [] as { status: string; total: number }[],
     },
@@ -473,8 +473,8 @@ absensiRoutes.get('/dashboard', async (c) => {
     // 5. Sewa perlengkapan (add-on / paket sewa): per paket jumlah grup & rekap fasilitas
     const [itemsRes, pendaftaranAddonsRes, addonOrderItemsRes] = await Promise.all([
       db
-        .prepare(`SELECT id, nama, kategori, fasilitas FROM addon_items`)
-        .all<{ id: string; nama: string; kategori: string | null; fasilitas: string | null }>(),
+        .prepare(`SELECT id, nama, harga, kategori, fasilitas FROM addon_items`)
+        .all<{ id: string; nama: string; harga: number; kategori: string | null; fasilitas: string | null }>(),
       db
         .prepare(`
           SELECT pa.grup_id, pa.addon_id, pa.qty, pa.subtotal, g.status as grup_status
@@ -494,7 +494,7 @@ absensiRoutes.get('/dashboard', async (c) => {
         .all<{ grup_id: string; addon_id: string; qty: number; subtotal: number; grup_status: string }>(),
     ]);
 
-    const itemMap = new Map<string, { nama: string; kategori: string | null; fasilitas: string | null }>();
+    const itemMap = new Map<string, { nama: string; harga: number; kategori: string | null; fasilitas: string | null }>();
     for (const it of itemsRes.results || []) itemMap.set(it.id, it);
 
     // Aggregate by (grup_id, addon_id) agar tidak terhitung dua kali antar dua sumber data
@@ -519,7 +519,7 @@ absensiRoutes.get('/dashboard', async (c) => {
     const FASILITAS_ORDER = ['Tenda', 'Sleeping Bag', 'Matras', 'Lampu Tenda'];
     const TENDA_STATUS_ORDER = ['lunas', 'menunggu_verifikasi', 'menunggu_pembayaran'];
 
-    const perPaketMap = new Map<string, { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }>();
+    const perPaketMap = new Map<string, { id: string; nama: string; harga: number; jumlah_grup: number; total_qty: number; total_nominal: number }>();
     const fasilitasTotal = new Map<string, number>();
     const tendaByStatus = new Map<string, number>();
     const paketByStatus = new Map<string, { total_qty: number; total_nominal: number }>(
@@ -549,7 +549,7 @@ absensiRoutes.get('/dashboard', async (c) => {
         if (entry.grupStatus === 'lunas') {
           let p = perPaketMap.get(addonId);
           if (!p) {
-            p = { id: addonId, nama: item.nama, jumlah_grup: 0, total_qty: 0, total_nominal: 0 };
+            p = { id: addonId, nama: item.nama, harga: Number(item.harga) || 0, jumlah_grup: 0, total_qty: 0, total_nominal: 0 };
             perPaketMap.set(addonId, p);
           }
           p.jumlah_grup += 1;

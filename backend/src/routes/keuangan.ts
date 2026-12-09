@@ -27,6 +27,25 @@ keuanganRoutes.use('/*', requireRole('bendahara'));
 const ACTIVE_ROW = (alias = 't') =>
   `${alias}.dibatalkan = 0 AND ${alias}.reversal_of IS NULL AND ${alias}.id NOT IN (SELECT reversal_of FROM kas_transaksi WHERE reversal_of IS NOT NULL)`;
 
+/**
+ * Syarat transaksi kas yang sah untuk perhitungan saldo, rekap pos, & LPJ:
+ * - Pengeluaran selalu dihitung (jika aktif)
+ * - Pemasukan manual oleh bendahara/admin (grup_id IS NULL) selalu dihitung
+ * - Pemasukan pendaftaran grup hanya dihitung jika status grup = 'lunas'
+ * - Pemasukan tambahan sewa (addon_order_id IS NOT NULL) hanya dihitung jika status order = 'lunas'
+ */
+const VALID_KAS_JOIN = `
+  LEFT JOIN pendaftaran_grup g ON t.grup_id = g.id
+  LEFT JOIN addon_orders ao ON t.addon_order_id = ao.id
+`;
+
+const VALID_KAS_CONDITION = (alias = 't') => `(
+  ${alias}.tipe = 'pengeluaran'
+  OR ${alias}.grup_id IS NULL
+  OR (${alias}.addon_order_id IS NOT NULL AND ao.status = 'lunas')
+  OR (${alias}.addon_order_id IS NULL AND g.status = 'lunas')
+)`;
+
 // =========================================================================
 // DOMPET (Kas Tunai / Rekening)
 // =========================================================================
@@ -445,16 +464,10 @@ keuanganRoutes.get('/ringkasan', async (c) => {
     const totals = await db
       .prepare(
         `SELECT
-           COALESCE(SUM(CASE
-             WHEN t.tipe = 'pemasukan' AND t.grup_id IS NOT NULL AND (
-               (t.addon_order_id IS NOT NULL AND ao.status = 'lunas')
-               OR (t.addon_order_id IS NULL AND g.status = 'lunas')
-             ) THEN t.nominal ELSE 0
-           END), 0) AS total_pemasukan,
+           COALESCE(SUM(CASE WHEN t.tipe = 'pemasukan' AND ${VALID_KAS_CONDITION('t')} THEN t.nominal ELSE 0 END), 0) AS total_pemasukan,
            COALESCE(SUM(CASE WHEN t.tipe = 'pengeluaran' THEN t.nominal ELSE 0 END), 0) AS total_pengeluaran
          FROM kas_transaksi t
-         LEFT JOIN pendaftaran_grup g ON t.grup_id = g.id
-         LEFT JOIN addon_orders ao ON t.addon_order_id = ao.id
+         ${VALID_KAS_JOIN}
          WHERE 1=1 ${dateFilter('t')}`
       )
       .first<{ total_pemasukan: number; total_pengeluaran: number }>();
@@ -464,7 +477,9 @@ keuanganRoutes.get('/ringkasan', async (c) => {
       .prepare(
         `SELECT d.id, d.nama, d.jenis, d.nomor_rekening,
            COALESCE((SELECT SUM(CASE WHEN t.tipe='pemasukan' THEN t.nominal ELSE -t.nominal END)
-                     FROM kas_transaksi t WHERE t.dompet_id = d.id AND ${ACTIVE_ROW('t')}), 0) AS saldo
+                     FROM kas_transaksi t
+                     ${VALID_KAS_JOIN}
+                     WHERE t.dompet_id = d.id AND ${ACTIVE_ROW('t')} AND ${VALID_KAS_CONDITION('t')}), 0) AS saldo
          FROM dompet d WHERE d.aktif = 1 ORDER BY d.urutan ASC`
       )
       .all<any>();
@@ -472,9 +487,10 @@ keuanganRoutes.get('/ringkasan', async (c) => {
     const perPos = await db
       .prepare(
         `SELECT p.id, p.nama, p.tipe,
-           COALESCE(SUM(t.nominal), 0) AS total
+           COALESCE(SUM(CASE WHEN ${VALID_KAS_CONDITION('t')} THEN t.nominal ELSE 0 END), 0) AS total
          FROM kas_pos p
          LEFT JOIN kas_transaksi t ON t.pos_id = p.id ${dateFilter('t')}
+         ${VALID_KAS_JOIN}
          WHERE p.aktif = 1
          GROUP BY p.id
          ORDER BY p.tipe ASC, p.urutan ASC`
@@ -510,7 +526,7 @@ keuanganRoutes.get('/lpj', async (c) => {
   const sampai = (c.req.query('sampai') || '').replace(/'/g, '');
 
   try {
-    let where = `WHERE ${ACTIVE_ROW('t')}`;
+    let where = `WHERE ${ACTIVE_ROW('t')} AND ${VALID_KAS_CONDITION('t')}`;
     if (dari) where += ` AND t.tanggal >= '${dari}'`;
     if (sampai) where += ` AND t.tanggal <= '${sampai}'`;
 
@@ -518,7 +534,9 @@ keuanganRoutes.get('/lpj', async (c) => {
       .prepare(
         `SELECT p.id AS pos_id, p.nama AS pos_nama, p.tipe AS pos_tipe,
                 COALESCE(SUM(t.nominal), 0) AS total, COUNT(t.id) AS jumlah
-         FROM kas_transaksi t JOIN kas_pos p ON t.pos_id = p.id
+         FROM kas_transaksi t
+         JOIN kas_pos p ON t.pos_id = p.id
+         ${VALID_KAS_JOIN}
          ${where}
          GROUP BY p.id ORDER BY p.tipe ASC, total DESC`
       )
@@ -531,7 +549,7 @@ keuanganRoutes.get('/lpj', async (c) => {
          FROM kas_transaksi t
          LEFT JOIN kas_pos p ON t.pos_id = p.id
          LEFT JOIN dompet d ON t.dompet_id = d.id
-         LEFT JOIN pendaftaran_grup g ON t.grup_id = g.id
+         ${VALID_KAS_JOIN}
          ${where}
          ORDER BY t.tanggal ASC, t.created_at ASC`
       )

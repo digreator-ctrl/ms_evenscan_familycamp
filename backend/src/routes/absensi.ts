@@ -314,6 +314,15 @@ function dashboardKosong() {
       total_grup: 0,
       total_qty: 0,
       total_nominal: 0,
+      ringkasan_paket: {
+        total_qty: 0,
+        total_nominal: 0,
+        per_status: [
+          { status: 'lunas', total_qty: 0, total_nominal: 0 },
+          { status: 'menunggu_verifikasi', total_qty: 0, total_nominal: 0 },
+          { status: 'menunggu_pembayaran', total_qty: 0, total_nominal: 0 },
+        ] as { status: string; total_qty: number; total_nominal: number }[],
+      },
       per_paket: [] as { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }[],
       rekap_fasilitas: [] as { nama: string; total: number }[],
       tenda_per_status: [] as { status: string; total: number }[],
@@ -513,6 +522,9 @@ absensiRoutes.get('/dashboard', async (c) => {
     const perPaketMap = new Map<string, { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }>();
     const fasilitasTotal = new Map<string, number>();
     const tendaByStatus = new Map<string, number>();
+    const paketByStatus = new Map<string, { total_qty: number; total_nominal: number }>(
+      TENDA_STATUS_ORDER.map((s) => [s, { total_qty: 0, total_nominal: 0 }])
+    );
     const totalGrupSewa = new Set<string>();
     let totalQtySewa = 0;
     let totalNominalSewa = 0;
@@ -527,14 +539,23 @@ absensiRoutes.get('/dashboard', async (c) => {
       totalNominalSewa += entry.nominal;
 
       if (item.kategori === 'paket') {
-        let p = perPaketMap.get(addonId);
-        if (!p) {
-          p = { id: addonId, nama: item.nama, jumlah_grup: 0, total_qty: 0, total_nominal: 0 };
-          perPaketMap.set(addonId, p);
+        const statusBucket = paketByStatus.get(entry.grupStatus);
+        if (statusBucket) {
+          statusBucket.total_qty += entry.qty;
+          statusBucket.total_nominal += entry.nominal;
         }
-        p.jumlah_grup += 1;
-        p.total_qty += entry.qty;
-        p.total_nominal += entry.nominal;
+
+        // Sewa per Paket hanya fokus pada status Lunas
+        if (entry.grupStatus === 'lunas') {
+          let p = perPaketMap.get(addonId);
+          if (!p) {
+            p = { id: addonId, nama: item.nama, jumlah_grup: 0, total_qty: 0, total_nominal: 0 };
+            perPaketMap.set(addonId, p);
+          }
+          p.jumlah_grup += 1;
+          p.total_qty += entry.qty;
+          p.total_nominal += entry.nominal;
+        }
       }
 
       // Hitung fasilitas dari item yang dipesan.
@@ -553,7 +574,10 @@ absensiRoutes.get('/dashboard', async (c) => {
 
       for (const { fNama, fQty } of fasilitasSegments) {
         const tambah = fQty * entry.qty;
-        fasilitasTotal.set(fNama, (fasilitasTotal.get(fNama) || 0) + tambah);
+        // Rincian Fasilitas Paket hanya fokus pada status Lunas
+        if (entry.grupStatus === 'lunas') {
+          fasilitasTotal.set(fNama, (fasilitasTotal.get(fNama) || 0) + tambah);
+        }
         if (fNama === 'Tenda') {
           tendaByStatus.set(entry.grupStatus, (tendaByStatus.get(entry.grupStatus) || 0) + tambah);
         }
@@ -577,10 +601,20 @@ absensiRoutes.get('/dashboard', async (c) => {
       .filter((s) => (tendaByStatus.get(s) || 0) > 0)
       .map((s) => ({ status: s, total: tendaByStatus.get(s) || 0 }));
 
+    const paketPerStatusList = TENDA_STATUS_ORDER.map((s) => {
+      const bucket = paketByStatus.get(s) || { total_qty: 0, total_nominal: 0 };
+      return { status: s, total_qty: bucket.total_qty, total_nominal: bucket.total_nominal };
+    });
+
     hasil.sewa = {
       total_grup: totalGrupSewa.size,
       total_qty: totalQtySewa,
       total_nominal: totalNominalSewa,
+      ringkasan_paket: {
+        total_qty: paketPerStatusList.reduce((acc, r) => acc + r.total_qty, 0),
+        total_nominal: paketPerStatusList.reduce((acc, r) => acc + r.total_nominal, 0),
+        per_status: paketPerStatusList,
+      },
       per_paket: perPaket,
       rekap_fasilitas: rekapFasilitas,
       tenda_per_status: tendaPerStatus,

@@ -58,6 +58,11 @@ interface DashboardData {
     total_grup: number;
     total_qty: number;
     total_nominal: number;
+    ringkasan_paket?: {
+      total_qty: number;
+      total_nominal: number;
+      per_status: { status: string; total_qty: number; total_nominal: number }[];
+    };
     per_paket: { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }[];
     rekap_fasilitas: { nama: string; total: number }[];
     tenda_per_status: { status: string; total: number }[];
@@ -146,6 +151,15 @@ function dashboardKosong(): DashboardData {
       total_grup: 0,
       total_qty: 0,
       total_nominal: 0,
+      ringkasan_paket: {
+        total_qty: 0,
+        total_nominal: 0,
+        per_status: [
+          { status: 'lunas', total_qty: 0, total_nominal: 0 },
+          { status: 'menunggu_verifikasi', total_qty: 0, total_nominal: 0 },
+          { status: 'menunggu_pembayaran', total_qty: 0, total_nominal: 0 },
+        ],
+      },
       per_paket: [],
       rekap_fasilitas: [],
       tenda_per_status: [],
@@ -515,22 +529,72 @@ export function Dashboard() {
             </div>
           </section>
 
-          {/* Tenda per status */}
-          {sewa.tenda_per_status.length > 0 ? (
-            <section className="space-y-2.5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Tenda per Status Pembayaran</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                {sewa.tenda_per_status.map((t) => {
-                  const tone = t.status === 'lunas' ? 'emerald' : t.status === 'menunggu_verifikasi' ? 'sky' : 'amber';
-                  const label =
-                    t.status === 'lunas' ? 'Tenda Lunas' : t.status === 'menunggu_verifikasi' ? 'Tenda Menunggu Verifikasi' : 'Tenda Menunggu Pembayaran';
-                  return (
-                    <StatCard key={t.status} label={label} value={t.total} hint="Tenda dari sewa paket per grup" tone={tone} />
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
+          {/* Ringkasan Sewa Paket per Status Pembayaran */}
+          {(() => {
+            const ringkasanPaket = sewa.ringkasan_paket ?? {
+              total_qty: 0,
+              total_nominal: 0,
+              per_status: [
+                { status: 'lunas', total_qty: 0, total_nominal: 0 },
+                { status: 'menunggu_verifikasi', total_qty: 0, total_nominal: 0 },
+                { status: 'menunggu_pembayaran', total_qty: 0, total_nominal: 0 },
+              ],
+            };
+            const statusMeta: Record<string, { label: string; hint: string; tone: Tone }> = {
+              lunas: { label: 'Sudah Bayar (Lunas)', hint: 'Pembayaran paket terverifikasi', tone: 'emerald' },
+              menunggu_verifikasi: { label: 'Menunggu Verifikasi', hint: 'Bukti transfer masuk, perlu ACC', tone: 'sky' },
+              menunggu_pembayaran: { label: 'Menunggu Pembayaran', hint: 'Belum unggah bukti transfer', tone: 'amber' },
+            };
+            return (
+              <section className="space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Sewa Paket per Status Pembayaran
+                </h2>
+
+                <div className="rounded-2xl border border-slate-900 bg-slate-900 text-white p-4 sm:p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                      Total Paket Disewa
+                    </span>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Gabungan Lunas, Menunggu Verifikasi &amp; Menunggu Pembayaran
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-2xl sm:text-3xl font-black leading-tight tabular-nums">
+                      {ringkasanPaket.total_qty} <span className="text-sm font-semibold text-slate-300">paket</span>
+                    </p>
+                    <p className="text-sm font-bold text-emerald-400 tabular-nums mt-0.5">
+                      {formatRupiah(ringkasanPaket.total_nominal)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                  {ringkasanPaket.per_status.map((row) => {
+                    const meta = statusMeta[row.status] ?? {
+                      label: row.status,
+                      hint: '',
+                      tone: 'slate' as Tone,
+                    };
+                    return (
+                      <div key={row.status} className={`border rounded-2xl p-4 sm:p-5 shadow-xs ${TONE_KELAS[meta.tone]}`}>
+                        <div className="text-xs font-bold uppercase tracking-wider opacity-70">{meta.label}</div>
+                        <div className="mt-1.5 flex items-baseline gap-1.5">
+                          <span className="text-2xl sm:text-3xl font-black leading-tight tabular-nums">
+                            {row.total_qty}
+                          </span>
+                          <span className="text-xs font-semibold opacity-70">paket</span>
+                        </div>
+                        <div className="mt-1 text-sm font-bold tabular-nums">{formatRupiah(row.total_nominal)}</div>
+                        <p className="text-[11px] opacity-70 mt-1">{meta.hint}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* KPI strip */}
           <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
@@ -544,10 +608,13 @@ export function Dashboard() {
             />
           </section>
 
-          {/* Per paket */}
+          {/* Per paket (Lunas saja) */}
           {sewa.per_paket.length > 0 ? (
             <section className="space-y-2.5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Sewa per Paket</h2>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Sewa per Paket (Lunas)</h2>
+                <span className="text-[11px] text-slate-400">Hanya paket yang sudah berstatus Lunas</span>
+              </div>
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50 text-slate-600">
@@ -589,21 +656,26 @@ export function Dashboard() {
             </section>
           ) : (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center">
-              <p className="text-xs text-slate-500">Belum ada data sewa paket perlengkapan.</p>
+              <p className="text-xs text-slate-500">Belum ada data sewa paket yang berstatus Lunas.</p>
             </div>
           )}
 
-          {/* Rekap fasilitas */}
+          {/* Rekap fasilitas (Lunas saja) */}
           {sewa.rekap_fasilitas.length > 0 ? (
             <section className="space-y-2.5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Rincian Fasilitas Paket</h2>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Rincian Fasilitas Paket (Lunas)
+                </h2>
+                <span className="text-[11px] text-slate-400">Khusus paket yang sudah Lunas</span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                 {sewa.rekap_fasilitas.map((f) => (
                   <StatCard
                     key={f.nama}
                     label={f.nama}
                     value={f.total}
-                    hint="Total dari seluruh paket yang disewa"
+                    hint="Total dari paket yang sudah Lunas"
                     tone="slate"
                   />
                 ))}

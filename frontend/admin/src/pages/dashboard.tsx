@@ -525,7 +525,7 @@ export function Dashboard() {
                   const label =
                     t.status === 'lunas' ? 'Tenda Lunas' : t.status === 'menunggu_verifikasi' ? 'Tenda Menunggu Verifikasi' : 'Tenda Menunggu Pembayaran';
                   return (
-                    <StatCard key={t.status} label={label} value={t.total} hint="Tenda satuan per grup" tone={tone} />
+                    <StatCard key={t.status} label={label} value={t.total} hint="Tenda dari sewa paket per grup" tone={tone} />
                   );
                 })}
               </div>
@@ -596,14 +596,14 @@ export function Dashboard() {
           {/* Rekap fasilitas */}
           {sewa.rekap_fasilitas.length > 0 ? (
             <section className="space-y-2.5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Rincian Perlengkapan Satuan</h2>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Rincian Fasilitas Paket</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                 {sewa.rekap_fasilitas.map((f) => (
                   <StatCard
                     key={f.nama}
                     label={f.nama}
                     value={f.total}
-                    hint="Total qty sewa item satuan"
+                    hint="Total dari seluruh paket yang disewa"
                     tone="slate"
                   />
                 ))}

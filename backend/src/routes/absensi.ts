@@ -279,10 +279,10 @@ function tambahKeBreakdown(target: PesertaBreakdown, usia: unknown, gender: Gend
 
 function normalizeFasilitasNama(nama: string): string {
   const n = nama.toLowerCase();
-  if (n.includes('tenda')) return 'Tenda';
+  if (n.includes('lampu')) return 'Lampu Tenda';
   if (n.includes('matras')) return 'Matras';
   if (n.includes('sleeping') || n.includes('kantong tidur')) return 'Sleeping Bag';
-  if (n.includes('lampu')) return 'Lampu Tenda';
+  if (n.includes('tenda')) return 'Tenda';
   return nama.charAt(0).toUpperCase() + nama.slice(1);
 }
 
@@ -464,8 +464,8 @@ absensiRoutes.get('/dashboard', async (c) => {
     // 5. Sewa perlengkapan (add-on / paket sewa): per paket jumlah grup & rekap fasilitas
     const [itemsRes, pendaftaranAddonsRes, addonOrderItemsRes] = await Promise.all([
       db
-        .prepare(`SELECT id, nama, kategori FROM addon_items WHERE aktif = 1`)
-        .all<{ id: string; nama: string; kategori: string | null }>(),
+        .prepare(`SELECT id, nama, kategori, fasilitas FROM addon_items WHERE aktif = 1`)
+        .all<{ id: string; nama: string; kategori: string | null; fasilitas: string | null }>(),
       db
         .prepare(`
           SELECT pa.grup_id, pa.addon_id, pa.qty, pa.subtotal, g.status as grup_status
@@ -485,10 +485,10 @@ absensiRoutes.get('/dashboard', async (c) => {
         .all<{ grup_id: string; addon_id: string; qty: number; subtotal: number; grup_status: string }>(),
     ]);
 
-    const itemMap = new Map<string, { nama: string; kategori: string | null }>();
+    const itemMap = new Map<string, { nama: string; kategori: string | null; fasilitas: string | null }>();
     for (const it of itemsRes.results || []) itemMap.set(it.id, it);
 
-    // Aggregate by (grup_id, addon_id) to avoid double counting across both sources
+    // Aggregate by (grup_id, addon_id) agar tidak terhitung dua kali antar dua sumber data
     type SewaEntry = { qty: number; nominal: number; grupStatus: string };
     const sewaByGrupAddon = new Map<string, SewaEntry>();
 
@@ -537,13 +537,25 @@ absensiRoutes.get('/dashboard', async (c) => {
         p.total_nominal += entry.nominal;
       }
 
-      // Fasilitas rekap hanya dari item satuan yang dipesan (bukan parsing fasilitas paket)
-      if (item.kategori === 'satuan') {
-        const fNama = normalizeFasilitasNama(item.nama);
-        fasilitasTotal.set(fNama, (fasilitasTotal.get(fNama) || 0) + entry.qty);
+      // Hitung fasilitas dari item yang dipesan.
+      // - Paket: pecah isi fasilitas paket, dikali qty paket yang dipesan.
+      // - Satuan: fasilitas kosong, gunakan nama item sebagai satu fasilitas.
+      const fasilitasSegments: { fNama: string; fQty: number }[] = [];
+      if (item.kategori === 'paket' && item.fasilitas) {
+        for (const seg of item.fasilitas.split('|')) {
+          const m = seg.trim().match(/^(\d+)\s+(.+)$/);
+          if (!m) continue;
+          fasilitasSegments.push({ fNama: normalizeFasilitasNama(m[2]), fQty: Number(m[1]) || 0 });
+        }
+      } else if (item.kategori === 'satuan') {
+        fasilitasSegments.push({ fNama: normalizeFasilitasNama(item.nama), fQty: 1 });
+      }
 
+      for (const { fNama, fQty } of fasilitasSegments) {
+        const tambah = fQty * entry.qty;
+        fasilitasTotal.set(fNama, (fasilitasTotal.get(fNama) || 0) + tambah);
         if (fNama === 'Tenda') {
-          tendaByStatus.set(entry.grupStatus, (tendaByStatus.get(entry.grupStatus) || 0) + entry.qty);
+          tendaByStatus.set(entry.grupStatus, (tendaByStatus.get(entry.grupStatus) || 0) + tambah);
         }
       }
     }

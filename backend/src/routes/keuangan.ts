@@ -424,6 +424,8 @@ keuanganRoutes.patch('/transaksi/:id/batal', async (c) => {
 /**
  * GET /api/keuangan/ringkasan
  * Saldo total, per dompet, per pos; pemasukan & pengeluaran
+ * Total Pemasukan hanya menghitung pemasukan dari pendaftaran peserta (grup_id IS NOT NULL)
+ * yang statusnya sudah LUNAS (transaksi kas hanya dibuat saat konfirmasi lunas)
  */
 keuanganRoutes.get('/ringkasan', async (c) => {
   const db = c.env.DB;
@@ -443,7 +445,7 @@ keuanganRoutes.get('/ringkasan', async (c) => {
     const totals = await db
       .prepare(
         `SELECT
-           COALESCE(SUM(CASE WHEN t.tipe = 'pemasukan' THEN t.nominal ELSE 0 END), 0) AS total_pemasukan,
+           COALESCE(SUM(CASE WHEN t.tipe = 'pemasukan' AND t.grup_id IS NOT NULL THEN t.nominal ELSE 0 END), 0) AS total_pemasukan,
            COALESCE(SUM(CASE WHEN t.tipe = 'pengeluaran' THEN t.nominal ELSE 0 END), 0) AS total_pengeluaran
          FROM kas_transaksi t WHERE 1=1 ${dateFilter()}`
       )

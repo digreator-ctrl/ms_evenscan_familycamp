@@ -418,7 +418,7 @@ export function Verifikasi() {
       });
       if (res.ok) {
         const data = await res.json();
-        setCatalogAddons((data.data || []).filter((i: CatalogAddonItem) => i.aktif === 1 && i.kategori === 'paket'));
+        setCatalogAddons((data.data || []).filter((i: CatalogAddonItem) => i.kategori === 'paket'));
       }
     } catch (err) {
       console.error('Failed to load addon catalog:', err);
@@ -835,7 +835,12 @@ export function Verifikasi() {
                   return (
                     <div key={item.id} className="flex items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80">
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">{item.nama}</p>
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {item.nama}
+                          {item.aktif === 0 && (
+                            <span className="ml-1.5 text-[10px] font-semibold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">Nonaktif di form</span>
+                          )}
+                        </p>
                         {item.deskripsi && (
                           <p className="text-[11px] text-slate-500 truncate">{item.deskripsi}</p>
                         )}

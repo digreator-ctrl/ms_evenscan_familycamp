@@ -1406,7 +1406,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
       try {
         const res = await fetch(`${API_URL}/api/peserta/addon-items`);
         const json = await res.json();
-        if (res.ok && Array.isArray(json.data) && json.data.length > 0) {
+        if (res.ok && Array.isArray(json.data)) {
           const paket = json.data
             .filter((item: any) => item.kategori === "paket")
             .map((item: any) => ({
@@ -1416,13 +1416,18 @@ import { LIST_PROVINSI } from "../data/wilayah";
               fasilitas: Array.isArray(item.fasilitas) ? item.fasilitas : [],
             }));
 
-          // Gunakan katalog dari API bila tersedia (paket dipertahankan jika API tak mengirim paket).
-          if (paket.length > 0) PAKET_BUNDLES = paket;
+          // Gunakan katalog persis dari API (termasuk jika semua paket dinonaktifkan).
+          PAKET_BUNDLES = paket;
+          const activeIds = new Set(paket.map((p: any) => p.id));
+          for (const key of Object.keys(selectedPaketQty)) {
+            if (!activeIds.has(key)) delete selectedPaketQty[key];
+          }
         }
       } catch (err) {
         console.warn("Gagal load addon items:", err);
       }
       renderAddonsCatalog();
+      calcTotalSementara();
     }
 
     let activeMobilePaketAccordionId: string | null = null;

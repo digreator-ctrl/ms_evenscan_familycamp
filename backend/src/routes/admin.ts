@@ -1684,7 +1684,7 @@ adminRoutes.post('/grup/:id/addon-orders', async (c) => {
     const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(grupId).first<any>();
     if (!grup) return c.json({ error: 'Grup tidak ditemukan' }, 404);
 
-    const catalogRes = await db.prepare(`SELECT id, nama, harga FROM addon_items WHERE aktif = 1 AND kategori = 'paket'`).all<{ id: string; nama: string; harga: number }>();
+    const catalogRes = await db.prepare(`SELECT id, nama, harga FROM addon_items WHERE kategori = 'paket'`).all<{ id: string; nama: string; harga: number }>();
     const catalogMap = new Map((catalogRes.results || []).map((i) => [i.id, i]));
 
     const items: { id: string; addon_id: string; nama_item: string; qty: number; harga_satuan: number; subtotal: number }[] = [];

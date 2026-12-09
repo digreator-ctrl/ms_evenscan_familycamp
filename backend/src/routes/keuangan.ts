@@ -424,8 +424,8 @@ keuanganRoutes.patch('/transaksi/:id/batal', async (c) => {
 /**
  * GET /api/keuangan/ringkasan
  * Saldo total, per dompet, per pos; pemasukan & pengeluaran
- * Total Pemasukan hanya menghitung pemasukan dari pendaftaran peserta (grup_id IS NOT NULL)
- * yang statusnya sudah LUNAS (transaksi kas hanya dibuat saat konfirmasi lunas)
+ * Total Pemasukan hanya menghitung pemasukan dari pendaftaran grup / order tambahan
+ * yang statusnya sudah LUNAS (peserta menunggu pembayaran/verifikasi/ditolak tidak dihitung).
  */
 keuanganRoutes.get('/ringkasan', async (c) => {
   const db = c.env.DB;
@@ -445,9 +445,17 @@ keuanganRoutes.get('/ringkasan', async (c) => {
     const totals = await db
       .prepare(
         `SELECT
-           COALESCE(SUM(CASE WHEN t.tipe = 'pemasukan' AND t.grup_id IS NOT NULL THEN t.nominal ELSE 0 END), 0) AS total_pemasukan,
+           COALESCE(SUM(CASE
+             WHEN t.tipe = 'pemasukan' AND t.grup_id IS NOT NULL AND (
+               (t.addon_order_id IS NOT NULL AND ao.status = 'lunas')
+               OR (t.addon_order_id IS NULL AND g.status = 'lunas')
+             ) THEN t.nominal ELSE 0
+           END), 0) AS total_pemasukan,
            COALESCE(SUM(CASE WHEN t.tipe = 'pengeluaran' THEN t.nominal ELSE 0 END), 0) AS total_pengeluaran
-         FROM kas_transaksi t WHERE 1=1 ${dateFilter()}`
+         FROM kas_transaksi t
+         LEFT JOIN pendaftaran_grup g ON t.grup_id = g.id
+         LEFT JOIN addon_orders ao ON t.addon_order_id = ao.id
+         WHERE 1=1 ${dateFilter('t')}`
       )
       .first<{ total_pemasukan: number; total_pengeluaran: number }>();
 

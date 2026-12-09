@@ -464,7 +464,7 @@ absensiRoutes.get('/dashboard', async (c) => {
     // 5. Sewa perlengkapan (add-on / paket sewa): per paket jumlah grup & rekap fasilitas
     const [itemsRes, pendaftaranAddonsRes, addonOrderItemsRes] = await Promise.all([
       db
-        .prepare(`SELECT id, nama, kategori, fasilitas FROM addon_items WHERE aktif = 1`)
+        .prepare(`SELECT id, nama, kategori, fasilitas FROM addon_items`)
         .all<{ id: string; nama: string; kategori: string | null; fasilitas: string | null }>(),
       db
         .prepare(`

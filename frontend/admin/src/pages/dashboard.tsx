@@ -60,6 +60,7 @@ interface DashboardData {
     total_nominal: number;
     per_paket: { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }[];
     rekap_fasilitas: { nama: string; total: number }[];
+    tenda_per_status: { status: string; total: number }[];
   };
   generated_at: string;
 }
@@ -147,6 +148,7 @@ function dashboardKosong(): DashboardData {
       total_nominal: 0,
       per_paket: [],
       rekap_fasilitas: [],
+      tenda_per_status: [],
     },
     generated_at: new Date().toISOString(),
   };
@@ -513,6 +515,23 @@ export function Dashboard() {
             </div>
           </section>
 
+          {/* Tenda per status */}
+          {sewa.tenda_per_status.length > 0 ? (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Tenda per Status Pembayaran</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                {sewa.tenda_per_status.map((t) => {
+                  const tone = t.status === 'lunas' ? 'emerald' : t.status === 'menunggu_verifikasi' ? 'sky' : 'amber';
+                  const label =
+                    t.status === 'lunas' ? 'Tenda Lunas' : t.status === 'menunggu_verifikasi' ? 'Tenda Menunggu Verifikasi' : 'Tenda Menunggu Pembayaran';
+                  return (
+                    <StatCard key={t.status} label={label} value={t.total} hint="Tenda satuan per grup" tone={tone} />
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
           {/* KPI strip */}
           <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
             <StatCard label="Grup Sewa" value={sewa.total_grup} hint="Grup minimal 1 sewa perlengkapan" tone="sky" />
@@ -577,14 +596,14 @@ export function Dashboard() {
           {/* Rekap fasilitas */}
           {sewa.rekap_fasilitas.length > 0 ? (
             <section className="space-y-2.5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Rincian Fasilitas Paket</h2>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Rincian Perlengkapan Satuan</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                 {sewa.rekap_fasilitas.map((f) => (
                   <StatCard
                     key={f.nama}
                     label={f.nama}
                     value={f.total}
-                    hint="Total dari seluruh paket yang disewa"
+                    hint="Total qty sewa item satuan"
                     tone="slate"
                   />
                 ))}

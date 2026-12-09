@@ -316,6 +316,7 @@ function dashboardKosong() {
       total_nominal: 0,
       per_paket: [] as { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }[],
       rekap_fasilitas: [] as { nama: string; total: number }[],
+      tenda_per_status: [] as { status: string; total: number }[],
     },
     generated_at: new Date().toISOString(),
   };
@@ -463,80 +464,106 @@ absensiRoutes.get('/dashboard', async (c) => {
     // 5. Sewa perlengkapan (add-on / paket sewa): per paket jumlah grup & rekap fasilitas
     const [itemsRes, pendaftaranAddonsRes, addonOrderItemsRes] = await Promise.all([
       db
-        .prepare(`SELECT id, nama, kategori, fasilitas, harga FROM addon_items WHERE aktif = 1`)
-        .all<{ id: string; nama: string; kategori: string | null; fasilitas: string | null; harga: number }>(),
-      db
-        .prepare(`SELECT grup_id, addon_id, qty, subtotal FROM pendaftaran_addons`)
-        .all<{ grup_id: string; addon_id: string; qty: number; subtotal: number }>(),
+        .prepare(`SELECT id, nama, kategori FROM addon_items WHERE aktif = 1`)
+        .all<{ id: string; nama: string; kategori: string | null }>(),
       db
         .prepare(`
-          SELECT oi.addon_id, oi.qty, oi.subtotal, o.grup_id
+          SELECT pa.grup_id, pa.addon_id, pa.qty, pa.subtotal, g.status as grup_status
+          FROM pendaftaran_addons pa
+          JOIN pendaftaran_grup g ON g.id = pa.grup_id
+          WHERE g.status != 'draft'
+        `)
+        .all<{ grup_id: string; addon_id: string; qty: number; subtotal: number; grup_status: string }>(),
+      db
+        .prepare(`
+          SELECT oi.grup_id, oi.addon_id, oi.qty, oi.subtotal, g.status as grup_status
           FROM addon_order_items oi
           JOIN addon_orders o ON o.id = oi.order_id
+          JOIN pendaftaran_grup g ON g.id = o.grup_id
+          WHERE g.status != 'draft' AND o.status != 'ditolak'
         `)
-        .all<{ addon_id: string; qty: number; subtotal: number; grup_id: string }>(),
+        .all<{ grup_id: string; addon_id: string; qty: number; subtotal: number; grup_status: string }>(),
     ]);
 
-    const itemMap = new Map<string, { nama: string; kategori: string | null; fasilitas: string | null; harga: number }>();
+    const itemMap = new Map<string, { nama: string; kategori: string | null }>();
     for (const it of itemsRes.results || []) itemMap.set(it.id, it);
 
-    type SewaAgregasi = { grup: Set<string>; qty: number; nominal: number };
-    const perAddon = new Map<string, SewaAgregasi>();
+    // Aggregate by (grup_id, addon_id) to avoid double counting across both sources
+    type SewaEntry = { qty: number; nominal: number; grupStatus: string };
+    const sewaByGrupAddon = new Map<string, SewaEntry>();
 
-    const tambahSewa = (grupId: string, addonId: string, qty: number, nominal: number) => {
+    function tambahSewaEntry(grupId: string, addonId: string, qty: number, nominal: number, grupStatus: string) {
       if (!grupId || !addonId) return;
-      let ag = perAddon.get(addonId);
-      if (!ag) {
-        ag = { grup: new Set(), qty: 0, nominal: 0 };
-        perAddon.set(addonId, ag);
+      const key = `${grupId}|${addonId}`;
+      const existing = sewaByGrupAddon.get(key);
+      if (existing) {
+        existing.qty += Number(qty) || 0;
+        existing.nominal += Number(nominal) || 0;
+      } else {
+        sewaByGrupAddon.set(key, { qty: Number(qty) || 0, nominal: Number(nominal) || 0, grupStatus });
       }
-      ag.grup.add(grupId);
-      ag.qty += Number(qty) || 0;
-      ag.nominal += Number(nominal) || 0;
-    };
+    }
 
-    for (const row of pendaftaranAddonsRes.results || []) tambahSewa(row.grup_id, row.addon_id, row.qty, row.subtotal);
-    for (const row of addonOrderItemsRes.results || []) tambahSewa(row.grup_id, row.addon_id, row.qty, row.subtotal);
+    for (const row of pendaftaranAddonsRes.results || []) tambahSewaEntry(row.grup_id, row.addon_id, row.qty, row.subtotal, row.grup_status);
+    for (const row of addonOrderItemsRes.results || []) tambahSewaEntry(row.grup_id, row.addon_id, row.qty, row.subtotal, row.grup_status);
 
+    const FASILITAS_ORDER = ['Tenda', 'Sleeping Bag', 'Matras', 'Lampu Tenda'];
+    const TENDA_STATUS_ORDER = ['lunas', 'menunggu_verifikasi', 'menunggu_pembayaran'];
+
+    const perPaketMap = new Map<string, { id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }>();
     const fasilitasTotal = new Map<string, number>();
-    const perPaket: Array<{ id: string; nama: string; jumlah_grup: number; total_qty: number; total_nominal: number }> = [];
+    const tendaByStatus = new Map<string, number>();
     const totalGrupSewa = new Set<string>();
     let totalQtySewa = 0;
     let totalNominalSewa = 0;
 
-    for (const [addonId, ag] of perAddon) {
+    for (const [key, entry] of sewaByGrupAddon) {
+      const [grupId, addonId] = key.split('|');
       const item = itemMap.get(addonId);
       if (!item) continue;
 
-      for (const g of ag.grup) totalGrupSewa.add(g);
-      totalQtySewa += ag.qty;
-      totalNominalSewa += ag.nominal;
+      totalGrupSewa.add(grupId);
+      totalQtySewa += entry.qty;
+      totalNominalSewa += entry.nominal;
 
       if (item.kategori === 'paket') {
-        perPaket.push({
-          id: addonId,
-          nama: item.nama,
-          jumlah_grup: ag.grup.size,
-          total_qty: ag.qty,
-          total_nominal: ag.nominal,
-        });
+        let p = perPaketMap.get(addonId);
+        if (!p) {
+          p = { id: addonId, nama: item.nama, jumlah_grup: 0, total_qty: 0, total_nominal: 0 };
+          perPaketMap.set(addonId, p);
+        }
+        p.jumlah_grup += 1;
+        p.total_qty += entry.qty;
+        p.total_nominal += entry.nominal;
       }
 
-      if (item.fasilitas) {
-        for (const seg of item.fasilitas.split('|')) {
-          const m = seg.trim().match(/^(\d+)\s+(.+)$/);
-          if (!m) continue;
-          const fQty = Number(m[1]) || 0;
-          const fNama = normalizeFasilitasNama(m[2]);
-          fasilitasTotal.set(fNama, (fasilitasTotal.get(fNama) || 0) + fQty * ag.qty);
+      // Fasilitas rekap hanya dari item satuan yang dipesan (bukan parsing fasilitas paket)
+      if (item.kategori === 'satuan') {
+        const fNama = normalizeFasilitasNama(item.nama);
+        fasilitasTotal.set(fNama, (fasilitasTotal.get(fNama) || 0) + entry.qty);
+
+        if (fNama === 'Tenda') {
+          tendaByStatus.set(entry.grupStatus, (tendaByStatus.get(entry.grupStatus) || 0) + entry.qty);
         }
       }
     }
 
-    perPaket.sort((a, b) => b.jumlah_grup - a.jumlah_grup || b.total_qty - a.total_qty);
+    const perPaket = Array.from(perPaketMap.values()).sort((a, b) => b.jumlah_grup - a.jumlah_grup || b.total_qty - a.total_qty);
+
     const rekapFasilitas = Array.from(fasilitasTotal.entries())
       .map(([nama, total]) => ({ nama, total }))
-      .sort((a, b) => b.total - a.total);
+      .sort((a, b) => {
+        const ia = FASILITAS_ORDER.indexOf(a.nama);
+        const ib = FASILITAS_ORDER.indexOf(b.nama);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a.nama.localeCompare(b.nama);
+      });
+
+    const tendaPerStatus = TENDA_STATUS_ORDER
+      .filter((s) => (tendaByStatus.get(s) || 0) > 0)
+      .map((s) => ({ status: s, total: tendaByStatus.get(s) || 0 }));
 
     hasil.sewa = {
       total_grup: totalGrupSewa.size,
@@ -544,6 +571,7 @@ absensiRoutes.get('/dashboard', async (c) => {
       total_nominal: totalNominalSewa,
       per_paket: perPaket,
       rekap_fasilitas: rekapFasilitas,
+      tenda_per_status: tendaPerStatus,
     };
 
     // 4. Persentase kehadiran

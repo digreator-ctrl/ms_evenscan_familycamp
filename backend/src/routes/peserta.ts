@@ -565,7 +565,9 @@ pesertaRoutes.get('/screenshot/:key{.+}', async (c) => {
 
 /**
  * GET /api/peserta/addon-items
- * Mengambil daftar item add-on/sewa yang aktif untuk ditampilkan di formulir
+ * Mengambil daftar item add-on/sewa untuk ditampilkan di formulir pendaftaran.
+ * Paket nonaktif (aktif = 0) tetap dikembalikan agar dapat ditampilkan sebagai
+ * SOLD OUT dan tidak dapat dipilih; item aktif diurutkan lebih dulu.
  */
 pesertaRoutes.get('/addon-items', async (c) => {
   const db = c.env.DB;
@@ -575,7 +577,7 @@ pesertaRoutes.get('/addon-items', async (c) => {
 
   try {
     const result = await db
-      .prepare(`SELECT id, nama, deskripsi, harga, stok, aktif, urutan, kategori, fasilitas FROM addon_items WHERE aktif = 1 ORDER BY urutan ASC, created_at ASC`)
+      .prepare(`SELECT id, nama, deskripsi, harga, stok, aktif, urutan, kategori, fasilitas FROM addon_items ORDER BY aktif DESC, urutan ASC, created_at ASC`)
       .all<any>();
     const data = (result.results || []).map((item: any) => ({
       ...item,

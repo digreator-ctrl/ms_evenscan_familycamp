@@ -251,7 +251,7 @@ export function KelolaAddon() {
         await fetchItems(true);
         setToast({
           type: 'success',
-          message: `Paket "${item.nama}" ${item.aktif === 1 ? 'dinonaktifkan' : 'diaktifkan'} pada halaman pendaftaran.`,
+          message: `Paket "${item.nama}" ${item.aktif === 1 ? 'dinonaktifkan (SOLD OUT)' : 'diaktifkan'} pada halaman pendaftaran.`,
         });
       }
     } catch (err) {
@@ -415,7 +415,7 @@ export function KelolaAddon() {
                       : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
                   }`}
                 >
-                  {detailItem.aktif === 1 ? 'Nonaktifkan di Pendaftaran' : 'Aktifkan di Pendaftaran'}
+                  {detailItem.aktif === 1 ? 'Nonaktifkan (SOLD OUT di Pendaftaran)' : 'Aktifkan di Pendaftaran'}
                 </button>
                 <button
                   type="button"
@@ -451,7 +451,8 @@ export function KelolaAddon() {
             <div>
               <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Kelola Add-on</h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Kelola paket sewa perlengkapan yang tampil pada formulir pendaftaran peserta.
+                Kelola paket sewa perlengkapan pada formulir pendaftaran peserta. Paket yang dinonaktifkan akan
+                tetap tampil dengan keterangan SOLD OUT dan tidak dapat dipilih.
               </p>
             </div>
           </div>
@@ -748,7 +749,7 @@ export function KelolaAddon() {
                       checked={form.aktif === '1'}
                       onChange={() => setForm((f) => ({ ...f, aktif: '1' }))}
                     />
-                    <span className="font-semibold text-emerald-700">Aktif (tampil di form)</span>
+                    <span className="font-semibold text-emerald-700">Aktif (bisa dipilih di form)</span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -758,7 +759,7 @@ export function KelolaAddon() {
                       checked={form.aktif === '0'}
                       onChange={() => setForm((f) => ({ ...f, aktif: '0' }))}
                     />
-                    <span className="font-semibold text-slate-500">Nonaktif</span>
+                    <span className="font-semibold text-slate-500">Nonaktif (SOLD OUT di form)</span>
                   </label>
                 </div>
               </div>

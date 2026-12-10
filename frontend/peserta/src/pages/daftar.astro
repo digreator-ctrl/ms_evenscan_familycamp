@@ -983,6 +983,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
       nama: string;
       harga: number;
       fasilitas: string[];
+      aktif: number;
     }
 
     let currentStep = 1;
@@ -1059,6 +1060,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
         id: "addon_paket_a",
         nama: "Paket A",
         harga: 120000,
+        aktif: 1,
         fasilitas: [
           "1 Tenda Dome",
           "4 Matras Spon",
@@ -1070,6 +1072,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
         id: "addon_paket_b",
         nama: "Paket B",
         harga: 110000,
+        aktif: 1,
         fasilitas: [
           "1 Tenda Dome",
           "3 Matras Spon",
@@ -1081,6 +1084,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
         id: "addon_paket_c",
         nama: "Paket C",
         harga: 100000,
+        aktif: 1,
         fasilitas: [
           "1 Tenda Dome",
           "2 Matras Spon",
@@ -1091,6 +1095,10 @@ import { LIST_PROVINSI } from "../data/wilayah";
     ];
 
     let selectedPaketQty: { [addonId: string]: number } = {};
+
+    function isPaketAktif(item: PaketBundleItem): boolean {
+      return item.aktif === 1;
+    }
 
     let anggotaData: AnggotaItem[] = [
       {
@@ -1414,13 +1422,16 @@ import { LIST_PROVINSI } from "../data/wilayah";
               nama: item.nama,
               harga: item.harga,
               fasilitas: Array.isArray(item.fasilitas) ? item.fasilitas : [],
+              aktif: Number(item.aktif ?? 1),
             }));
 
-          // Gunakan katalog persis dari API (termasuk jika semua paket dinonaktifkan).
+          // Gunakan katalog persis dari API (termasuk paket nonaktif/SOLD OUT).
           PAKET_BUNDLES = paket;
-          const activeIds = new Set(paket.map((p: any) => p.id));
+          const selectableIds = new Set(
+            paket.filter((p: any) => p.aktif === 1).map((p: any) => p.id),
+          );
           for (const key of Object.keys(selectedPaketQty)) {
-            if (!activeIds.has(key)) delete selectedPaketQty[key];
+            if (!selectableIds.has(key)) delete selectedPaketQty[key];
           }
         }
       } catch (err) {
@@ -1465,6 +1476,8 @@ import { LIST_PROVINSI } from "../data/wilayah";
           e.stopPropagation();
           const id = (e.currentTarget as HTMLElement).getAttribute("data-id");
           if (!id) return;
+          const paket = PAKET_BUNDLES.find((p) => p.id === id);
+          if (!paket || !isPaketAktif(paket)) return;
           const current = selectedPaketQty[id] || 0;
           selectedPaketQty[id] = current + 1;
           updatePaketQtyDisplay(id);
@@ -1498,19 +1511,24 @@ import { LIST_PROVINSI } from "../data/wilayah";
         activeMobilePaketAccordionId = PAKET_BUNDLES[0].id;
       }
 
-      const qtyControlHtml = (id: string, qty: number) => `
+      const soldOutBadgeHtml = `
+        <span class="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200 text-[9px] font-black tracking-wide align-middle whitespace-nowrap">SOLD OUT</span>
+      `;
+
+      const qtyControlHtml = (id: string, qty: number, aktif: boolean) => `
         <div class="paket-qty-wrap flex items-center justify-center gap-1.5">
           <button
             type="button"
             class="btn-paket-dec w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 flex items-center justify-center transition active:scale-95 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
             data-id="${id}"
-            ${qty === 0 ? "disabled" : ""}
+            ${qty === 0 || !aktif ? "disabled" : ""}
           >-</button>
           <span class="w-6 text-center font-bold text-xs font-mono paket-qty-text" data-id="${id}">${qty}</span>
           <button
             type="button"
-            class="btn-paket-inc w-7 h-7 rounded-lg bg-primary-600 text-white font-bold hover:bg-primary-700 flex items-center justify-center transition active:scale-95 cursor-pointer"
+            class="btn-paket-inc w-7 h-7 rounded-lg bg-primary-600 text-white font-bold hover:bg-primary-700 flex items-center justify-center transition active:scale-95 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
             data-id="${id}"
+            ${!aktif ? "disabled" : ""}
           >+</button>
         </div>
       `;
@@ -1518,21 +1536,22 @@ import { LIST_PROVINSI } from "../data/wilayah";
       if (list) {
         list.innerHTML = PAKET_BUNDLES.map((item) => {
           const qty = selectedPaketQty[item.id] || 0;
+          const aktif = isPaketAktif(item);
           const fasilitasHtml =
             item.fasilitas && item.fasilitas.length > 0
               ? `<div class="text-[10px] text-slate-500 mt-1">${item.fasilitas.join(" • ")}</div>`
               : "";
           return `
-            <tr class="bg-white">
+            <tr class="${aktif ? "bg-white" : "bg-slate-50"}">
               <td class="px-3 py-2.5">
-                <span class="font-extrabold text-slate-900 text-xs">${item.nama}</span>
+                <span class="font-extrabold text-xs ${aktif ? "text-slate-900" : "text-slate-400"}">${item.nama}</span>${aktif ? "" : soldOutBadgeHtml}
                 ${fasilitasHtml}
               </td>
               <td class="px-3 py-2.5 text-right whitespace-nowrap align-top">
-                <span class="font-black text-primary-700 font-mono text-xs">Rp ${item.harga.toLocaleString("id-ID")}</span>
+                <span class="font-black font-mono text-xs ${aktif ? "text-primary-700" : "text-slate-400"}">Rp ${item.harga.toLocaleString("id-ID")}</span>
               </td>
               <td class="px-3 py-2.5 align-top">
-                ${qtyControlHtml(item.id, qty)}
+                ${qtyControlHtml(item.id, qty, aktif)}
               </td>
             </tr>
           `;
@@ -1543,6 +1562,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
       if (mobileList) {
         mobileList.innerHTML = PAKET_BUNDLES.map((item) => {
           const qty = selectedPaketQty[item.id] || 0;
+          const aktif = isPaketAktif(item);
           const isOpen = item.id === activeMobilePaketAccordionId;
           const hasFasilitas = item.fasilitas && item.fasilitas.length > 0;
           const fasilitasItemsHtml = hasFasilitas
@@ -1561,14 +1581,16 @@ import { LIST_PROVINSI } from "../data/wilayah";
               class="paket-mobile-card rounded-xl border transition overflow-hidden ${
                 qty > 0
                   ? "border-primary-400 bg-primary-50/35"
-                  : "border-slate-200 bg-white"
+                  : aktif
+                    ? "border-slate-200 bg-white"
+                    : "border-slate-200 bg-slate-50"
               }"
               data-id="${item.id}"
             >
               <div class="paket-mobile-header px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer select-none">
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1.5">
-                    <span class="font-extrabold text-slate-900 text-xs leading-snug truncate">${item.nama}</span>
+                    <span class="font-extrabold text-xs leading-snug truncate ${aktif ? "text-slate-900" : "text-slate-400"}">${item.nama}</span>${aktif ? "" : soldOutBadgeHtml}
                     <svg
                       class="paket-mobile-chevron w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
                         isOpen ? "rotate-180" : ""
@@ -1581,12 +1603,12 @@ import { LIST_PROVINSI } from "../data/wilayah";
                       <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
                     </svg>
                   </div>
-                  <p class="font-black text-primary-700 font-mono text-xs mt-0.5 whitespace-nowrap">
+                  <p class="font-black font-mono text-xs mt-0.5 whitespace-nowrap ${aktif ? "text-primary-700" : "text-slate-400"}">
                     Rp ${item.harga.toLocaleString("id-ID")}
                   </p>
                 </div>
                 <div class="shrink-0">
-                  ${qtyControlHtml(item.id, qty)}
+                  ${qtyControlHtml(item.id, qty, aktif)}
                 </div>
               </div>
               <div class="paket-mobile-body px-3.5 pb-3 pt-2 border-t border-slate-100 bg-slate-50/60 ${
@@ -2661,7 +2683,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
       if (isYa) {
         for (const paket of PAKET_BUNDLES) {
           const qty = selectedPaketQty[paket.id] || 0;
-          if (qty > 0) {
+          if (qty > 0 && isPaketAktif(paket)) {
             subtotalAddon += paket.harga * qty;
           }
         }
@@ -2781,7 +2803,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
         if (isYa) {
           for (const paket of PAKET_BUNDLES) {
             const qty = selectedPaketQty[paket.id] || 0;
-            if (qty > 0) {
+            if (qty > 0 && isPaketAktif(paket)) {
               itemsToReview.push({
                 nama: `${paket.nama}${paket.fasilitas && paket.fasilitas.length > 0 ? ` (${paket.fasilitas.join(", ")})` : ""}`,
                 qty,
@@ -2924,7 +2946,7 @@ import { LIST_PROVINSI } from "../data/wilayah";
         if (isYa) {
           for (const paket of PAKET_BUNDLES) {
             const qty = selectedPaketQty[paket.id] || 0;
-            if (qty > 0) {
+            if (qty > 0 && isPaketAktif(paket)) {
               addonsPayload.push({ addon_id: paket.id, qty });
             }
           }

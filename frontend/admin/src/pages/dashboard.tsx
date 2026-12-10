@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { RiwayatKesehatan } from './riwayat-kesehatan';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
 
@@ -103,13 +104,14 @@ const TONE_KELAS = {
 
 type Tone = keyof typeof TONE_KELAS;
 
-type Tab = 'pembayaran' | 'peserta' | 'kehadiran' | 'sewa';
+type Tab = 'pembayaran' | 'peserta' | 'kehadiran' | 'sewa' | 'kesehatan';
 
 const TAB_LIST: { id: Tab; label: string }[] = [
   { id: 'pembayaran', label: 'Pembayaran & Grup' },
   { id: 'peserta', label: 'Peserta' },
   { id: 'kehadiran', label: 'Kehadiran & Konsumsi' },
   { id: 'sewa', label: 'Sewa Perlengkapan' },
+  { id: 'kesehatan', label: 'Riwayat Kesehatan' },
 ];
 
 function buatKategoriKosong(): Record<string, KategoriBreakdown> {
@@ -169,7 +171,7 @@ function dashboardKosong(): DashboardData {
 }
 
 function tabDariUrl(raw: string | null): Tab {
-  return raw === 'peserta' || raw === 'kehadiran' || raw === 'sewa' ? raw : 'pembayaran';
+  return raw === 'peserta' || raw === 'kehadiran' || raw === 'sewa' || raw === 'kesehatan' ? raw : 'pembayaran';
 }
 
 function formatRupiah(n: number): string {
@@ -365,7 +367,8 @@ export function Dashboard() {
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Dashboard Panitia</h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Ringkasan pembayaran grup, data peserta, serta kehadiran & konsumsi Family Camp.
+            Ringkasan pembayaran grup, data peserta, kehadiran & konsumsi, sewa perlengkapan, dan riwayat
+            kesehatan Family Camp.
           </p>
         </div>
       </div>
@@ -757,6 +760,9 @@ export function Dashboard() {
           </section>
         </div>
       )}
+
+      {/* Tab 5 — Riwayat Kesehatan */}
+      {tab === 'kesehatan' && <RiwayatKesehatan />}
     </div>
   );
 }

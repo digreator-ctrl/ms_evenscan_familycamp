@@ -665,6 +665,39 @@ absensiRoutes.get('/dashboard', requirePermission('dashboard'), async (c) => {
   }
 });
 
+/**
+ * GET /api/absensi/riwayat-kesehatan
+ * Daftar nama seluruh peserta terdaftar beserta riwayat kesehatannya
+ * (catatan_medis) untuk tab Riwayat Kesehatan pada dashboard admin.
+ *
+ * Mengikuti definisi peserta terdaftar pada /dashboard: grup berstatus
+ * 'ditolak' & 'draft' dikecualikan. Urutan alfabetis berdasarkan nama.
+ */
+absensiRoutes.get('/riwayat-kesehatan', requirePermission('dashboard', 'peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) {
+    return c.json({ data: [], total: 0 });
+  }
+
+  try {
+    const res = await db
+      .prepare(
+        `SELECT a.id, a.nama, a.catatan_medis
+         FROM anggota a
+         JOIN pendaftaran_grup g ON a.grup_id = g.id
+         WHERE g.status NOT IN ('ditolak', 'draft')
+         ORDER BY a.nama COLLATE NOCASE ASC`
+      )
+      .all<{ id: string; nama: string; catatan_medis: string | null }>();
+
+    const data = res.results || [];
+    return c.json({ data, total: data.length });
+  } catch (err: any) {
+    console.error('Error riwayat kesehatan:', err);
+    return c.json({ error: 'Gagal mengambil riwayat kesehatan: ' + err.message }, 500);
+  }
+});
+
 async function fetchGrupScanPayload(
   db: D1Database,
   grupId: string,

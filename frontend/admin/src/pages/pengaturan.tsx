@@ -224,15 +224,8 @@ export function Pengaturan() {
     };
   }, []);
 
-  // Simpan perubahan role ke localStorage dan backend secara eksplisit
+  // Simpan perubahan role ke backend lalu sinkronkan state & localStorage
   const persistRolesToServer = async (nextRoles: RoleDefinition[]): Promise<boolean> => {
-    setRoles(nextRoles);
-    try {
-      localStorage.setItem('evenscan_rbac_roles', JSON.stringify(nextRoles));
-    } catch (err) {
-      console.error('Error saving roles to localStorage:', err);
-    }
-
     const token = localStorage.getItem('token');
     if (!token) return false;
     try {
@@ -248,6 +241,12 @@ export function Pengaturan() {
         const errData = await res.json().catch(() => ({}));
         alert(errData.error || 'Gagal menyimpan konfigurasi role ke server.');
         return false;
+      }
+      setRoles(nextRoles);
+      try {
+        localStorage.setItem('evenscan_rbac_roles', JSON.stringify(nextRoles));
+      } catch (err) {
+        console.error('Error saving roles to localStorage:', err);
       }
       return true;
     } catch (err: any) {

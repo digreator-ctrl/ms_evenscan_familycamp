@@ -181,10 +181,15 @@ export function RiwayatDetail() {
               </div>
             </div>
 
-            {item.catatan_medis && (
+            {item.catatan_medis?.trim() ? (
               <div className="p-3.5 bg-rose-50 rounded-2xl border border-rose-200">
-                <p className="text-[11px] font-bold text-rose-500 uppercase">⚠ Catatan Medis</p>
+                <p className="text-[11px] font-bold text-rose-500 uppercase">⚠ Riwayat Medis</p>
                 <p className="font-semibold text-rose-800 mt-0.5">{item.catatan_medis}</p>
+              </div>
+            ) : (
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <p className="text-[11px] font-bold text-slate-400 uppercase">Riwayat Medis</p>
+                <p className="font-medium text-slate-500 mt-0.5">Tidak ada riwayat medis yang dicatat.</p>
               </div>
             )}
 

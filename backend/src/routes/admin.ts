@@ -474,7 +474,7 @@ adminRoutes.get('/grup', requirePermission('peserta'), async (c) => {
     const enriched = [];
     for (const g of groups) {
       const anggotaRes = await db
-        .prepare(`SELECT id, nama, peran, jenis_kelamin, usia, is_gratis, qr_token, status_hadir FROM anggota WHERE grup_id = ?`)
+        .prepare(`SELECT id, nama, peran, jenis_kelamin, usia, ukuran_kaos, catatan_medis, is_gratis, qr_token, status_hadir FROM anggota WHERE grup_id = ? ORDER BY created_at ASC`)
         .bind(g.id)
         .all();
       enriched.push({

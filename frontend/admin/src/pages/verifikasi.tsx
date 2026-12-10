@@ -1644,8 +1644,12 @@ function DetailGrupView(props: {
                       {a.jenis_kelamin} • {a.usia != null ? `${a.usia} th` : '-'}
                       {a.ukuran_kaos ? ` • Kaos ${a.ukuran_kaos}` : ''}
                     </p>
-                    {a.catatan_medis && (
-                      <p className="text-[11px] text-rose-600 mt-0.5 italic">Medis: {a.catatan_medis}</p>
+                    {a.catatan_medis?.trim() ? (
+                      <p className="text-[11px] text-rose-700 font-medium mt-1 bg-rose-50 border border-rose-200/80 rounded-lg px-2 py-0.5 inline-block">
+                        Riwayat Medis: {a.catatan_medis}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-slate-400 mt-0.5">Riwayat Medis: -</p>
                     )}
                   </div>
                   <div className="text-right shrink-0">

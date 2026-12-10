@@ -341,7 +341,7 @@ absensiRoutes.get('/dashboard', async (c) => {
     const hasil = dashboardKosong();
 
     // Query independen dijalankan paralel agar tidak menambah latensi D1 berganda.
-    const [grupRes, anggotaRes, scanRes] = await Promise.all([
+    const [grupRes, addonOrdersSummaryRes, anggotaRes, scanRes] = await Promise.all([
       db
         .prepare(
           `SELECT status,
@@ -354,6 +354,19 @@ absensiRoutes.get('/dashboard', async (c) => {
            GROUP BY status`
         )
         .all<{ status: string; jumlah_grup: number; tagihan: number; diterima: number }>(),
+      db
+        .prepare(
+          `SELECT ao.status,
+                  COALESCE(SUM(ao.total), 0) as tagihan,
+                  COALESCE(SUM(CASE WHEN ao.status = 'lunas'
+                                    THEN COALESCE(ao.nominal_dibayar, ao.total, 0)
+                                    ELSE COALESCE(ao.nominal_dibayar, 0) END), 0) as diterima
+           FROM addon_orders ao
+           JOIN pendaftaran_grup g ON g.id = ao.grup_id
+           WHERE g.status != 'draft'
+           GROUP BY ao.status`
+        )
+        .all<{ status: string; tagihan: number; diterima: number }>(),
       db
         .prepare(
           `SELECT a.id, a.usia, a.jenis_kelamin, a.makan_dicover, a.status_hadir, g.status as grup_status
@@ -404,6 +417,23 @@ absensiRoutes.get('/dashboard', async (c) => {
         target.jumlah_grup = jumlah;
         target.tagihan = tagihan;
         target.diterima = diterima;
+      }
+    }
+
+    // Gabungkan tagihan & penerimaan dari order tambahan sewa (addon_orders) berdasarkan status order-nya,
+    // tanpa menambah jumlah_grup agar grup tidak terhitung ganda.
+    for (const row of addonOrdersSummaryRes.results || []) {
+      const status = String(row.status || '');
+      const tagihan = Number(row.tagihan) || 0;
+      const diterima = Number(row.diterima) || 0;
+
+      totalTagihan += tagihan;
+      totalDiterima += diterima;
+
+      if ((statusUtama as readonly string[]).includes(status)) {
+        const target = hasil.pembayaran[status as (typeof statusUtama)[number]] as any;
+        target.tagihan += tagihan;
+        target.diterima += diterima;
       }
     }
 
@@ -485,7 +515,7 @@ absensiRoutes.get('/dashboard', async (c) => {
         .all<{ grup_id: string; addon_id: string; qty: number; subtotal: number; grup_status: string }>(),
       db
         .prepare(`
-          SELECT o.grup_id, oi.addon_id, oi.qty, oi.subtotal, g.status as grup_status
+          SELECT o.grup_id, oi.addon_id, oi.qty, oi.subtotal, o.status as grup_status
           FROM addon_order_items oi
           JOIN addon_orders o ON o.id = oi.order_id
           JOIN pendaftaran_grup g ON g.id = o.grup_id

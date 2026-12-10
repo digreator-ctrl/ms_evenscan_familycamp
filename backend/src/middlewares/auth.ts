@@ -1,6 +1,8 @@
 import { Context, Next } from 'hono';
 import { sign, verify } from 'hono/jwt';
 import type { JWTPayload } from 'hono/utils/jwt/types';
+import type { D1Database } from '@cloudflare/workers-types';
+import { resolveUserPermissions } from '../services/rbac';
 
 export interface AdminJwtPayload extends JWTPayload {
   id: string;
@@ -77,6 +79,29 @@ export function requireRole(...allowedRoles: string[]) {
     }
     if (user.role !== 'superadmin' && !allowedRoles.includes(user.role)) {
       return c.json({ error: 'Akses ditolak: role Anda tidak berwenang pada menu ini' }, 403);
+    }
+    await next();
+  };
+}
+
+/**
+ * Middleware otorisasi berbasis permission RBAC (mendukung role kustom di D1).
+ * Lolos jika user adalah superadmin ATAU memiliki salah satu dari requiredPermissions.
+ */
+export function requirePermission(...requiredPermissions: string[]) {
+  return async (c: Context<{ Bindings: { DB?: D1Database }; Variables: { user: AdminJwtPayload } }>, next: Next) => {
+    const user = c.get('user') as AdminJwtPayload | undefined;
+    if (!user) {
+      return c.json({ error: 'Akses ditolak: Sesi admin tidak ditemukan' }, 401);
+    }
+    if (user.role === 'superadmin') {
+      await next();
+      return;
+    }
+    const permissions = await resolveUserPermissions(c.env?.DB, user.role);
+    const allowed = requiredPermissions.some((perm) => permissions.includes(perm));
+    if (!allowed) {
+      return c.json({ error: 'Akses ditolak: role Anda tidak memiliki izin untuk fitur ini' }, 403);
     }
     await next();
   };

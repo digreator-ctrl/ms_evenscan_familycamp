@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { authMiddleware, AdminJwtPayload } from '../middlewares/auth';
+import { authMiddleware, requirePermission, AdminJwtPayload } from '../middlewares/auth';
 import { getPhoneVariants } from '../services/wa-link';
 import {
   getKategoriUsia,
@@ -37,7 +37,7 @@ absensiRoutes.use('/*', authMiddleware);
  * - Status grup (lunas, menunggu_verifikasi, menunggu_pembayaran)
  * - Kehadiran check-in & makan (dari scan_log)
  */
-absensiRoutes.get('/stats', async (c) => {
+absensiRoutes.get('/stats', requirePermission('dashboard'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({
@@ -164,7 +164,7 @@ absensiRoutes.get('/stats', async (c) => {
  * GET /api/absensi/stats-grup
  * Rekap statistik Family Camp untuk dashboard admin: total grup, anggota, & revenue
  */
-absensiRoutes.get('/stats-grup', async (c) => {
+absensiRoutes.get('/stats-grup', requirePermission('dashboard'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({
@@ -331,7 +331,7 @@ function dashboardKosong() {
   };
 }
 
-absensiRoutes.get('/dashboard', async (c) => {
+absensiRoutes.get('/dashboard', requirePermission('dashboard'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json(dashboardKosong());
@@ -765,7 +765,7 @@ async function fetchGrupScanPayload(
  * - nomor WA penanggung jawab grup (`pic_whatsapp`)
  * - atau `grup_id` (+ opsional `anggota_id`) untuk muat ulang halaman
  */
-absensiRoutes.post('/lookup', async (c) => {
+absensiRoutes.post('/lookup', requirePermission('scanner'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database D1 tidak terhubung' }, 500);
@@ -858,7 +858,7 @@ absensiRoutes.post('/lookup', async (c) => {
  * POST /api/absensi/scan-batch
  * Mencatat check-in atau konsumsi makan untuk satu, sebagian, atau seluruh anggota dalam 1 grup sekaligus.
  */
-absensiRoutes.post('/scan-batch', async (c) => {
+absensiRoutes.post('/scan-batch', requirePermission('scanner'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database D1 tidak terhubung' }, 500);
@@ -991,7 +991,7 @@ absensiRoutes.post('/scan-batch', async (c) => {
  * POST /api/absensi/scan-undo
  * Membatalkan catatan check-in atau sesi makan untuk 1 anggota (koreksi salah centang).
  */
-absensiRoutes.post('/scan-undo', async (c) => {
+absensiRoutes.post('/scan-undo', requirePermission('scanner'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database D1 tidak terhubung' }, 500);
@@ -1057,7 +1057,7 @@ absensiRoutes.post('/scan-undo', async (c) => {
  *   3. Jika belum, catat ke scan_log
  *   4. Jika sesi = checkin dan belum pernah hadir, update status_hadir & attended_at
  */
-absensiRoutes.post('/scan', async (c) => {
+absensiRoutes.post('/scan', requirePermission('scanner'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database D1 tidak terhubung' }, 500);

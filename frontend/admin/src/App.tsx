@@ -1,5 +1,6 @@
 import { Refine } from '@refinedev/core';
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
+import type { ReactNode } from 'react';
 import dataProvider from '@refinedev/simple-rest';
 import { Login } from './pages/login';
 import { Peserta } from './pages/peserta';
@@ -12,12 +13,34 @@ import { KelolaAddon } from './pages/kelola-addon';
 import { Keuangan } from './pages/keuangan';
 import { Layout } from './components/Layout';
 import { AuthGuard } from './components/AuthGuard';
+import { getFirstAllowedPath, hasAnyPermission, SETTINGS_PERMISSION_IDS } from './utils/rbac';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
 
 function RedirectAnggota() {
   const { id } = useParams();
   return <Navigate to={`/peserta/anggota/${id}`} replace />;
+}
+
+function PermissionGuard({
+  anyOf,
+  children,
+}: {
+  anyOf: readonly string[];
+  children: ReactNode;
+}) {
+  if (!hasAnyPermission(anyOf)) {
+    const fallback = getFirstAllowedPath();
+    if (!hasAnyPermission(anyOf) && fallback === window.location.pathname + window.location.search) {
+      return (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-sm text-rose-800 font-semibold">
+          Anda tidak memiliki izin untuk mengakses halaman ini.
+        </div>
+      );
+    }
+    return <Navigate to={fallback} replace />;
+  }
+  return <>{children}</>;
 }
 
 function App() {
@@ -36,16 +59,72 @@ function App() {
           <Route path="/login" element={<Login />} />
           <Route element={<AuthGuard />}>
             {/* Scanner layar penuh & halaman aksi grup di luar Layout utama */}
-            <Route path="/scanner" element={<Scanner />} />
-            <Route path="/scanner/grup" element={<ScannerGrup />} />
+            <Route
+              path="/scanner"
+              element={
+                <PermissionGuard anyOf={['scanner']}>
+                  <Scanner />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/scanner/grup"
+              element={
+                <PermissionGuard anyOf={['scanner']}>
+                  <ScannerGrup />
+                </PermissionGuard>
+              }
+            />
 
             <Route element={<Layout />}>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/peserta" element={<Peserta />} />
-              <Route path="/peserta/anggota/:id" element={<RiwayatDetail />} />
-              <Route path="/kelola-addon" element={<KelolaAddon />} />
-              <Route path="/keuangan" element={<Keuangan />} />
-              <Route path="/pengaturan" element={<Pengaturan />} />
+              <Route
+                path="/"
+                element={
+                  <PermissionGuard anyOf={['dashboard']}>
+                    <Dashboard />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/peserta"
+                element={
+                  <PermissionGuard anyOf={['peserta']}>
+                    <Peserta />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/peserta/anggota/:id"
+                element={
+                  <PermissionGuard anyOf={['peserta']}>
+                    <RiwayatDetail />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/kelola-addon"
+                element={
+                  <PermissionGuard anyOf={['addon']}>
+                    <KelolaAddon />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/keuangan"
+                element={
+                  <PermissionGuard anyOf={['keuangan']}>
+                    <Keuangan />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/pengaturan"
+                element={
+                  <PermissionGuard anyOf={SETTINGS_PERMISSION_IDS}>
+                    <Pengaturan />
+                  </PermissionGuard>
+                }
+              />
               {/* Redirect rute lama */}
               <Route path="/verifikasi" element={<Navigate to="/peserta" replace />} />
               <Route path="/riwayat-scan" element={<Navigate to="/peserta?tab=individu" replace />} />

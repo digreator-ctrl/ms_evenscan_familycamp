@@ -1,5 +1,6 @@
 import { useState, useEffect, FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getFirstAllowedPath } from '../utils/rbac';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
 
@@ -68,7 +69,7 @@ export function Login() {
         'Login Berhasil',
         'Selamat datang di Panel Panitia. Mengarahkan ke dashboard...'
       );
-      setTimeout(() => navigate('/'), 1500);
+      setTimeout(() => navigate(getFirstAllowedPath()), 1500);
     } catch (err: any) {
       showNotification(
         'error',

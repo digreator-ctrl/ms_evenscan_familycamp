@@ -1,26 +1,24 @@
 import { useEffect, useState } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-
-function readRole(): string {
-  try {
-    const raw = localStorage.getItem('user');
-    if (raw) return (JSON.parse(raw)?.role as string) || '';
-  } catch {
-    /* ignore */
-  }
-  return '';
-}
+import { getUserPermissions, SETTINGS_PERMISSION_IDS } from '../utils/rbac';
 
 export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [role, setRole] = useState<string>('');
+  const [perms, setPerms] = useState<string[]>(() => getUserPermissions());
 
   useEffect(() => {
-    setRole(readRole());
+    const sync = () => setPerms(getUserPermissions());
+    sync();
+    window.addEventListener('rbac-user-updated', sync);
+    return () => window.removeEventListener('rbac-user-updated', sync);
   }, [location.pathname]);
 
-  const canKeuangan = role === 'superadmin' || role === 'bendahara';
+  const canDashboard = perms.includes('dashboard');
+  const canPeserta = perms.includes('peserta');
+  const canScanner = perms.includes('scanner');
+  const canKeuangan = perms.includes('keuangan');
+  const canSettings = SETTINGS_PERMISSION_IDS.some((p) => perms.includes(p));
 
   const isActiveDesktop = (path: string) =>
     location.pathname === path
@@ -57,47 +55,53 @@ export function Layout() {
             </div>
           </div>
 
-          {/* Navigation Links - 5 Menu Desktop */}
+          {/* Navigation Links - Desktop */}
           <nav className="p-4 space-y-1.5">
             {/* 1. Dashboard */}
-            <Link
-              to="/"
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs transition duration-150 ${isActiveDesktop('/')}`}
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-              </svg>
-              <span>Dashboard</span>
-            </Link>
+            {canDashboard && (
+              <Link
+                to="/"
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs transition duration-150 ${isActiveDesktop('/')}`}
+              >
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+                </svg>
+                <span>Dashboard</span>
+              </Link>
+            )}
 
             {/* 2. Peserta (Verifikasi Grup + Data Individu) */}
-            <Link
-              to="/peserta"
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs transition duration-150 ${
-                location.pathname.startsWith('/peserta')
-                  ? 'bg-white/15 text-white font-bold border border-white/20 shadow-xs'
-                  : 'text-sky-100/80 hover:bg-white/10 hover:text-white font-medium'
-              }`}
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-1.13a4 4 0 10-4-4 4 4 0 004 4z" />
-              </svg>
-              <span>Peserta</span>
-            </Link>
+            {canPeserta && (
+              <Link
+                to="/peserta"
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs transition duration-150 ${
+                  location.pathname.startsWith('/peserta')
+                    ? 'bg-white/15 text-white font-bold border border-white/20 shadow-xs'
+                    : 'text-sky-100/80 hover:bg-white/10 hover:text-white font-medium'
+                }`}
+              >
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-1.13a4 4 0 10-4-4 4 4 0 004 4z" />
+                </svg>
+                <span>Peserta</span>
+              </Link>
+            )}
 
             {/* 3. Fast Action Scan */}
-            <Link
-              to="/scanner"
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs transition duration-150 ${isActiveDesktop('/scanner')}`}
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 7V5a2 2 0 0 1 2-2h2m12 0h2a2 2 0 0 1 2 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
-                <rect x="7" y="7" width="10" height="10" rx="1.5" />
-              </svg>
-              <span>Fast Action Scan</span>
-            </Link>
+            {canScanner && (
+              <Link
+                to="/scanner"
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs transition duration-150 ${isActiveDesktop('/scanner')}`}
+              >
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 7V5a2 2 0 0 1 2-2h2m12 0h2a2 2 0 0 1 2 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+                  <rect x="7" y="7" width="10" height="10" rx="1.5" />
+                </svg>
+                <span>Fast Action Scan</span>
+              </Link>
+            )}
 
-            {/* 4. Keuangan & LPJ (superadmin/bendahara) */}
+            {/* 4. Keuangan & LPJ */}
             {canKeuangan && (
               <Link
                 to="/keuangan"
@@ -111,16 +115,18 @@ export function Layout() {
             )}
 
             {/* 6. Settings */}
-            <Link
-              to="/pengaturan"
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs transition duration-150 ${isActiveDesktop('/pengaturan')}`}
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-              <span>Settings & RBAC</span>
-            </Link>
+            {canSettings && (
+              <Link
+                to="/pengaturan"
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs transition duration-150 ${isActiveDesktop('/pengaturan')}`}
+              >
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+                <span>Settings & RBAC</span>
+              </Link>
+            )}
           </nav>
         </div>
 
@@ -201,93 +207,103 @@ export function Layout() {
           */}
           <nav className="relative z-10 w-full h-16 flex items-center justify-between px-1">
             {/* 1. Tab Dashboard */}
-            <Link
-              to="/"
-              className={`flex flex-col items-center justify-center flex-1 py-1 transition duration-150 active:scale-90 ${
-                location.pathname === '/' ? 'text-[#06305d]' : 'text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={location.pathname === '/' ? '2.4' : '1.8'}
-                  d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
-                />
-              </svg>
-              <span className="text-[9.5px] font-semibold tracking-tight mt-0.5">Dashboard</span>
-              {/* Indikator Dot di Bawah Ikon Aktif */}
-              {location.pathname === '/' ? (
-                <span className="w-1.5 h-1.5 bg-[#06305d] rounded-full mt-0.5" />
-              ) : (
-                <span className="w-1.5 h-1.5 mt-0.5 opacity-0" />
-              )}
-            </Link>
-
-            {/* 2. Tab Peserta (Verifikasi Grup + Data Individu) */}
-            <Link
-              to="/peserta"
-              className={`flex flex-col items-center justify-center flex-1 py-1 transition duration-150 active:scale-90 ${
-                location.pathname.startsWith('/peserta') ? 'text-[#06305d]' : 'text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={location.pathname.startsWith('/peserta') ? '2.4' : '1.8'}
-                  d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-1.13a4 4 0 10-4-4 4 4 0 004 4z"
-                />
-              </svg>
-              <span className="text-[9.5px] font-semibold tracking-tight mt-0.5">Peserta</span>
-              {location.pathname.startsWith('/peserta') ? (
-                <span className="w-1.5 h-1.5 bg-[#06305d] rounded-full mt-0.5" />
-              ) : (
-                <span className="w-1.5 h-1.5 mt-0.5 opacity-0" />
-              )}
-            </Link>
-
-            {/* 3. Tombol Hero Tengah: Fast Action Scan (Besar & Melayang di Atas Cekungan Notch) */}
-            <div className="w-[96px] shrink-0 h-16 relative flex items-center justify-center">
+            {canDashboard ? (
               <Link
-                to="/scanner"
-                className="group absolute -top-7 left-1/2 -translate-x-1/2 flex flex-col items-center active:scale-95 transition-transform z-20"
-                title="Fast Action Scan QR Presensi"
+                to="/"
+                className={`flex flex-col items-center justify-center flex-1 py-1 transition duration-150 active:scale-90 ${
+                  location.pathname === '/' ? 'text-[#06305d]' : 'text-slate-400 hover:text-slate-600'
+                }`}
               >
-                <div
-                  className={`w-[58px] h-[58px] rounded-full flex items-center justify-center text-white shadow-xl transition-all duration-200 border-[3.5px] border-white ${
-                    location.pathname === '/scanner'
-                      ? 'bg-gradient-to-tr from-[#06305d] via-[#08407c] to-[#0a529b] shadow-[#06305d]/45 ring-4 ring-sky-300/40 scale-105'
-                      : 'bg-gradient-to-tr from-[#06305d] to-[#0a529b] shadow-slate-900/30 group-hover:scale-105'
-                  }`}
-                >
-                  <svg
-                    className="w-7 h-7"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                  >
-                    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
-                    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
-                    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
-                    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
-                    <rect x="7" y="7" width="10" height="10" rx="1.5" />
-                    <line x1="7" y1="12" x2="17" y2="12" strokeWidth="2" strokeDasharray="2 1" />
-                  </svg>
-                </div>
-              </Link>
-
-              {/* Indikator Dot di Bawah Lengkungan Tengah saat Scan QR Aktif (Sesuai Referensi State 3) */}
-              <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2">
-                {location.pathname === '/scanner' ? (
-                  <span className="block w-1.5 h-1.5 bg-[#06305d] rounded-full" />
+                    strokeWidth={location.pathname === '/' ? '2.4' : '1.8'}
+                    d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
+                  />
+                </svg>
+                <span className="text-[9.5px] font-semibold tracking-tight mt-0.5">Dashboard</span>
+                {location.pathname === '/' ? (
+                  <span className="w-1.5 h-1.5 bg-[#06305d] rounded-full mt-0.5" />
                 ) : (
-                  <span className="block w-1.5 h-1.5 opacity-0" />
+                  <span className="w-1.5 h-1.5 mt-0.5 opacity-0" />
                 )}
-              </div>
+              </Link>
+            ) : (
+              <div className="flex-1 py-1" aria-hidden="true" />
+            )}
+
+            {/* 2. Tab Peserta (Verifikasi Grup + Data Individu) */}
+            {canPeserta ? (
+              <Link
+                to="/peserta"
+                className={`flex flex-col items-center justify-center flex-1 py-1 transition duration-150 active:scale-90 ${
+                  location.pathname.startsWith('/peserta') ? 'text-[#06305d]' : 'text-slate-400 hover:text-slate-600'
+                }`}
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={location.pathname.startsWith('/peserta') ? '2.4' : '1.8'}
+                    d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-1.13a4 4 0 10-4-4 4 4 0 004 4z"
+                  />
+                </svg>
+                <span className="text-[9.5px] font-semibold tracking-tight mt-0.5">Peserta</span>
+                {location.pathname.startsWith('/peserta') ? (
+                  <span className="w-1.5 h-1.5 bg-[#06305d] rounded-full mt-0.5" />
+                ) : (
+                  <span className="w-1.5 h-1.5 mt-0.5 opacity-0" />
+                )}
+              </Link>
+            ) : (
+              <div className="flex-1 py-1" aria-hidden="true" />
+            )}
+
+            {/* 3. Tombol Hero Tengah: Fast Action Scan (bila berhak) */}
+            <div className="w-[96px] shrink-0 h-16 relative flex items-center justify-center">
+              {canScanner && (
+                <>
+                  <Link
+                    to="/scanner"
+                    className="group absolute -top-7 left-1/2 -translate-x-1/2 flex flex-col items-center active:scale-95 transition-transform z-20"
+                    title="Fast Action Scan QR Presensi"
+                  >
+                    <div
+                      className={`w-[58px] h-[58px] rounded-full flex items-center justify-center text-white shadow-xl transition-all duration-200 border-[3.5px] border-white ${
+                        location.pathname === '/scanner'
+                          ? 'bg-gradient-to-tr from-[#06305d] via-[#08407c] to-[#0a529b] shadow-[#06305d]/45 ring-4 ring-sky-300/40 scale-105'
+                          : 'bg-gradient-to-tr from-[#06305d] to-[#0a529b] shadow-slate-900/30 group-hover:scale-105'
+                      }`}
+                    >
+                      <svg
+                        className="w-7 h-7"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                        <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                        <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                        <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                        <rect x="7" y="7" width="10" height="10" rx="1.5" />
+                        <line x1="7" y1="12" x2="17" y2="12" strokeWidth="2" strokeDasharray="2 1" />
+                      </svg>
+                    </div>
+                  </Link>
+
+                  <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2">
+                    {location.pathname === '/scanner' ? (
+                      <span className="block w-1.5 h-1.5 bg-[#06305d] rounded-full" />
+                    ) : (
+                      <span className="block w-1.5 h-1.5 opacity-0" />
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
             {/* 4. Tab Keuangan (bila berhak) — jika tidak, spacer agar simetri tetap */}
@@ -318,34 +334,37 @@ export function Layout() {
             )}
 
             {/* 5. Tab Settings */}
-            <Link
-              to="/pengaturan"
-              className={`flex flex-col items-center justify-center flex-1 py-1 transition duration-150 active:scale-90 ${
-                location.pathname === '/pengaturan' ? 'text-[#06305d]' : 'text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={location.pathname === '/pengaturan' ? '2.4' : '1.8'}
-                  d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                />
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={location.pathname === '/pengaturan' ? '2.4' : '1.8'}
-                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                />
-              </svg>
-              <span className="text-[9.5px] font-semibold tracking-tight mt-0.5">Settings</span>
-              {/* Indikator Dot di Bawah Ikon Aktif */}
-              {location.pathname === '/pengaturan' ? (
-                <span className="w-1.5 h-1.5 bg-[#06305d] rounded-full mt-0.5" />
-              ) : (
-                <span className="w-1.5 h-1.5 mt-0.5 opacity-0" />
-              )}
-            </Link>
+            {canSettings ? (
+              <Link
+                to="/pengaturan"
+                className={`flex flex-col items-center justify-center flex-1 py-1 transition duration-150 active:scale-90 ${
+                  location.pathname === '/pengaturan' ? 'text-[#06305d]' : 'text-slate-400 hover:text-slate-600'
+                }`}
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={location.pathname === '/pengaturan' ? '2.4' : '1.8'}
+                    d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                  />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={location.pathname === '/pengaturan' ? '2.4' : '1.8'}
+                    d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                  />
+                </svg>
+                <span className="text-[9.5px] font-semibold tracking-tight mt-0.5">Settings</span>
+                {location.pathname === '/pengaturan' ? (
+                  <span className="w-1.5 h-1.5 bg-[#06305d] rounded-full mt-0.5" />
+                ) : (
+                  <span className="w-1.5 h-1.5 mt-0.5 opacity-0" />
+                )}
+              </Link>
+            ) : (
+              <div className="flex-1 py-1" aria-hidden="true" />
+            )}
           </nav>
         </div>
       </div>

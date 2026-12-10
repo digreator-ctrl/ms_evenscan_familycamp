@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PembayaranSetting } from './pembayaran-setting';
 import { TemplateWaSetting } from './template-wa-setting';
+import { hasPermission } from '../utils/rbac';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
 
@@ -197,14 +198,62 @@ export function Pengaturan() {
     return DEFAULT_ROLES;
   });
 
-  // Simpan perubahan role ke localStorage secara otomatis
+  const rolesSyncedFromServer = useRef(false);
+
+  // Sinkronisasi roles dari backend saat halaman dibuka
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) {
+      rolesSyncedFromServer.current = true;
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/admin/rbac/roles`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          if (Array.isArray(data?.roles) && data.roles.length > 0) {
+            setRoles(data.roles);
+          }
+        }
+      } catch (err) {
+        console.error('Gagal memuat RBAC roles dari server:', err);
+      } finally {
+        if (!cancelled) rolesSyncedFromServer.current = true;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Simpan perubahan role ke localStorage dan backend secara otomatis
   useEffect(() => {
     try {
       localStorage.setItem('evenscan_rbac_roles', JSON.stringify(roles));
     } catch (err) {
       console.error('Error saving roles to localStorage:', err);
     }
-  }, [roles]);
+
+    if (!rolesSyncedFromServer.current) return;
+    if (currentUser?.role !== 'superadmin') return;
+    const token = localStorage.getItem('token');
+    if (!token) return;
+
+    fetch(`${API_URL}/api/admin/rbac/roles`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ roles }),
+    }).catch((err) => {
+      console.error('Gagal menyimpan RBAC roles ke server:', err);
+    });
+  }, [roles, currentUser?.role]);
 
   // State Form Halaman Baru Buat Role Baru
   const [newRoleNama, setNewRoleNama] = useState('');
@@ -246,7 +295,7 @@ export function Pengaturan() {
   }, []);
 
   useEffect(() => {
-    if (currentUser?.role === 'superadmin') {
+    if (hasPermission('kuota')) {
       fetchKuotaSetting();
     }
   }, [currentUser]);
@@ -2661,48 +2710,52 @@ export function Pengaturan() {
       {/* DAFTAR SUBMENU TEKS SERAGAM */}
       <div className="space-y-3">
         {/* 1. SUBMENU: PROFIL SAYA */}
-        <div
-          onClick={() => openSubmenu('profil')}
-          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs hover:border-slate-300 hover:bg-slate-50/60 cursor-pointer transition-all duration-150 active:scale-[0.99] flex items-center justify-between gap-4"
-        >
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-900">
-              Profil Saya
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5 truncate">
-              {currentUser?.nama || 'Administrator'} • @{currentUser?.username || 'admin'}
-            </p>
-          </div>
+        {hasPermission('profil') && (
+          <div
+            onClick={() => openSubmenu('profil')}
+            className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs hover:border-slate-300 hover:bg-slate-50/60 cursor-pointer transition-all duration-150 active:scale-[0.99] flex items-center justify-between gap-4"
+          >
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900">
+                Profil Saya
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                {currentUser?.nama || 'Administrator'} • @{currentUser?.username || 'admin'}
+              </p>
+            </div>
 
-          <div className="flex items-center gap-1.5 text-slate-400 shrink-0">
-            <span className="text-xs font-semibold hidden sm:inline">Buka</span>
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
-            </svg>
+            <div className="flex items-center gap-1.5 text-slate-400 shrink-0">
+              <span className="text-xs font-semibold hidden sm:inline">Buka</span>
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
+              </svg>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* 2. SUBMENU: KELOLA ADD-ON */}
-        <Link
-          to="/kelola-addon"
-          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs hover:border-slate-300 hover:bg-slate-50/60 transition-all duration-150 active:scale-[0.99] flex items-center justify-between gap-4"
-        >
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-900">
-              Kelola Add-on
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5 truncate">
-              Kelola katalog item add-on / barang sewa beserta harga, stok, dan status
-            </p>
-          </div>
+        {hasPermission('addon') && (
+          <Link
+            to="/kelola-addon"
+            className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs hover:border-slate-300 hover:bg-slate-50/60 transition-all duration-150 active:scale-[0.99] flex items-center justify-between gap-4"
+          >
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900">
+                Kelola Add-on
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                Kelola katalog item add-on / barang sewa beserta harga, stok, dan status
+              </p>
+            </div>
 
-          <div className="flex items-center gap-1.5 text-slate-400 shrink-0">
-            <span className="text-xs font-semibold hidden sm:inline">Kelola</span>
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
-            </svg>
-          </div>
-        </Link>
+            <div className="flex items-center gap-1.5 text-slate-400 shrink-0">
+              <span className="text-xs font-semibold hidden sm:inline">Kelola</span>
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
+              </svg>
+            </div>
+          </Link>
+        )}
 
         {/* 3. SUBMENU: MANAJEMEN PENGGUNA (RBAC) - KHUSUS SUPERADMIN */}
         {currentUser?.role === 'superadmin' && (
@@ -2728,8 +2781,8 @@ export function Pengaturan() {
           </div>
         )}
 
-        {/* 3. SUBMENU: KONTROL KUOTA & PENDAFTARAN ACARA (KHUSUS SUPERADMIN) */}
-        {currentUser?.role === 'superadmin' && (
+        {/* 3. SUBMENU: KONTROL KUOTA & PENDAFTARAN ACARA */}
+        {hasPermission('kuota') && (
           <div
             onClick={() => openSubmenu('kuota')}
             className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs hover:border-slate-300 hover:bg-slate-50/60 cursor-pointer transition-all duration-150 active:scale-[0.99] flex items-center justify-between gap-4"
@@ -2752,8 +2805,8 @@ export function Pengaturan() {
           </div>
         )}
 
-        {/* 4. SUBMENU: PEMBAYARAN & REKENING (KHUSUS SUPERADMIN) */}
-        {currentUser?.role === 'superadmin' && (
+        {/* 4. SUBMENU: PEMBAYARAN & REKENING */}
+        {hasPermission('pembayaran') && (
           <div
             onClick={() => openSubmenu('pembayaran')}
             className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs hover:border-slate-300 hover:bg-slate-50/60 cursor-pointer transition-all duration-150 active:scale-[0.99] flex items-center justify-between gap-4"
@@ -2773,8 +2826,8 @@ export function Pengaturan() {
           </div>
         )}
 
-        {/* 5. SUBMENU: TEMPLATE WHATSAPP (KHUSUS SUPERADMIN) */}
-        {currentUser?.role === 'superadmin' && (
+        {/* 5. SUBMENU: TEMPLATE WHATSAPP */}
+        {hasPermission('template_wa') && (
           <div
             onClick={() => openSubmenu('template-wa')}
             className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs hover:border-slate-300 hover:bg-slate-50/60 cursor-pointer transition-all duration-150 active:scale-[0.99] flex items-center justify-between gap-4"

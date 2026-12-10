@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
-import { authMiddleware, createAdminToken, getJwtSecret, requireRole, AdminJwtPayload } from '../middlewares/auth';
+import { authMiddleware, createAdminToken, getJwtSecret, requireRole, requirePermission, AdminJwtPayload } from '../middlewares/auth';
+import { getRbacRoles, saveRbacRoles, resolveUserPermissions } from '../services/rbac';
 import { WALinkService, renderWaTemplate, ensureWaLtr } from '../services/wa-link';
 import { verifyPassword, hashPassword } from '../services/auth-helper';
 import { StorageService } from '../services/storage';
@@ -78,6 +79,8 @@ adminRoutes.post('/login', async (c) => {
       secret
     );
 
+    const permissions = await resolveUserPermissions(db, user.role);
+
     return c.json({
       token,
       user: {
@@ -85,6 +88,7 @@ adminRoutes.post('/login', async (c) => {
         username: user.username,
         nama: user.nama,
         role: user.role,
+        permissions,
       },
     });
   } catch (err: any) {
@@ -107,14 +111,42 @@ adminRoutes.get('/me', async (c) => {
   if (!user) {
     return c.json({ error: 'Tidak terotentikasi' }, 401);
   }
+  const permissions = await resolveUserPermissions(c.env?.DB, user.role);
   return c.json({
     user: {
       id: user.id,
       username: user.username,
       nama: user.nama,
       role: user.role,
+      permissions,
     },
   });
+});
+
+/**
+ * GET /api/admin/rbac/roles
+ * Mengambil daftar role & permissions RBAC dari database
+ */
+adminRoutes.get('/rbac/roles', async (c) => {
+  const roles = await getRbacRoles(c.env?.DB);
+  return c.json({ roles });
+});
+
+/**
+ * PUT /api/admin/rbac/roles
+ * Menyimpan daftar role & permissions RBAC ke database (Khusus Superadmin)
+ */
+adminRoutes.put('/rbac/roles', requireRole('superadmin'), async (c) => {
+  const db = c.env.DB;
+  if (!db) {
+    return c.json({ error: 'Database tidak terhubung' }, 500);
+  }
+  const body = await c.req.json().catch(() => ({}));
+  if (!Array.isArray(body.roles) || body.roles.length === 0) {
+    return c.json({ error: 'Daftar roles tidak valid' }, 400);
+  }
+  await saveRbacRoles(db, body.roles);
+  return c.json({ message: 'Konfigurasi RBAC berhasil disimpan', roles: body.roles });
 });
 
 /**
@@ -241,7 +273,7 @@ adminRoutes.delete('/users/:id', async (c) => {
  * GET /api/admin/settings/pendaftaran
  * Mendapatkan status buka/tutup pendaftaran peserta (Khusus Superadmin)
  */
-adminRoutes.get('/settings/pendaftaran', async (c) => {
+adminRoutes.get('/settings/pendaftaran', requirePermission('kuota'), async (c) => {
   const currentUser = c.get('user');
   if (!currentUser || currentUser.role !== 'superadmin') {
     return c.json({ error: 'Akses terbatas hanya untuk Superadmin' }, 403);
@@ -277,7 +309,7 @@ adminRoutes.get('/settings/pendaftaran', async (c) => {
  * PATCH /api/admin/settings/pendaftaran
  * Mengubah status buka/tutup pendaftaran peserta (Khusus Superadmin)
  */
-adminRoutes.patch('/settings/pendaftaran', async (c) => {
+adminRoutes.patch('/settings/pendaftaran', requirePermission('kuota'), async (c) => {
   const currentUser = c.get('user');
   if (!currentUser || currentUser.role !== 'superadmin') {
     return c.json({ error: 'Akses terbatas hanya untuk Superadmin' }, 403);
@@ -330,7 +362,7 @@ adminRoutes.patch('/settings/pendaftaran', async (c) => {
  * GET /api/admin/grup
  * Mengambil daftar pendaftaran grup Family Camp
  */
-adminRoutes.get('/grup', async (c) => {
+adminRoutes.get('/grup', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database tidak terhubung' }, 500);
@@ -386,7 +418,7 @@ adminRoutes.get('/grup', async (c) => {
  * GET /api/admin/grup/:id
  * Detail pendaftaran grup beserta seluruh anggota dan add-on yang dipilih
  */
-adminRoutes.get('/grup/:id', async (c) => {
+adminRoutes.get('/grup/:id', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database tidak terhubung' }, 500);
@@ -455,7 +487,7 @@ adminRoutes.get('/grup/:id', async (c) => {
  *   - nominal > grand_total: pendaftaran sebesar grand_total, kelebihannya dicatat
  *     ke pos "Kelebihan Bayar".
  */
-adminRoutes.patch('/grup/:id/konfirmasi', async (c) => {
+adminRoutes.patch('/grup/:id/konfirmasi', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database tidak terhubung' }, 500);
@@ -673,7 +705,7 @@ _Panitia ${namaAcara}_`);
  * Batalkan konfirmasi LUNAS: status kembali ke menunggu_verifikasi dan
  * seluruh pemasukan kas terkait grup dicatat sebagai jurnal pembalik.
  */
-adminRoutes.patch('/grup/:id/batal-lunas', async (c) => {
+adminRoutes.patch('/grup/:id/batal-lunas', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database tidak terhubung' }, 500);
@@ -749,7 +781,7 @@ adminRoutes.patch('/grup/:id/batal-lunas', async (c) => {
  * PATCH /api/admin/grup/:id/tolak
  * Tolak pendaftaran grup dengan alasan tertentu
  */
-adminRoutes.patch('/grup/:id/tolak', async (c) => {
+adminRoutes.patch('/grup/:id/tolak', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database tidak terhubung' }, 500);
@@ -783,7 +815,7 @@ adminRoutes.patch('/grup/:id/tolak', async (c) => {
  * DELETE /api/admin/grup/:id
  * Hapus data grup, anggota, dan addons
  */
-adminRoutes.delete('/grup/:id', async (c) => {
+adminRoutes.delete('/grup/:id', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database tidak terhubung' }, 500);
@@ -830,7 +862,7 @@ adminRoutes.delete('/grup/:id', async (c) => {
  */
 
 // GET /api/admin/addon-items (Semua item termasuk non-aktif)
-adminRoutes.get('/addon-items', async (c) => {
+adminRoutes.get('/addon-items', requirePermission('addon', 'peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -845,7 +877,7 @@ adminRoutes.get('/addon-items', async (c) => {
 });
 
 // POST /api/admin/addon-items (Tambah item baru)
-adminRoutes.post('/addon-items', async (c) => {
+adminRoutes.post('/addon-items', requirePermission('addon'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -890,7 +922,7 @@ adminRoutes.post('/addon-items', async (c) => {
 });
 
 // PATCH /api/admin/addon-items/:id (Edit item)
-adminRoutes.patch('/addon-items/:id', async (c) => {
+adminRoutes.patch('/addon-items/:id', requirePermission('addon'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -937,7 +969,7 @@ adminRoutes.patch('/addon-items/:id', async (c) => {
 });
 
 // DELETE /api/admin/addon-items/:id (Hapus item)
-adminRoutes.delete('/addon-items/:id', async (c) => {
+adminRoutes.delete('/addon-items/:id', requirePermission('addon'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -969,7 +1001,7 @@ adminRoutes.delete('/addon-items/:id', async (c) => {
  *   - page: nomor halaman (default 1)
  *   - limit: jumlah per halaman (default 50, max 200)
  */
-adminRoutes.get('/anggota', async (c) => {
+adminRoutes.get('/anggota', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database tidak terhubung' }, 500);
@@ -1124,7 +1156,7 @@ adminRoutes.get('/anggota', async (c) => {
  * GET /api/admin/anggota/:id
  * Detail anggota/peserta beserta info grup dan scan log
  */
-adminRoutes.get('/anggota/:id', async (c) => {
+adminRoutes.get('/anggota/:id', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) {
     return c.json({ error: 'Database tidak terhubung' }, 500);
@@ -1221,7 +1253,7 @@ async function syncActiveRekeningToAppSettings(
  * GET /api/admin/settings/app
  * Membaca pengaturan pembayaran umum (rekening, kontak, harga). Khusus superadmin.
  */
-adminRoutes.get('/settings/app', requireRole('superadmin'), async (c) => {
+adminRoutes.get('/settings/app', requirePermission('pembayaran'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1242,7 +1274,7 @@ adminRoutes.get('/settings/app', requireRole('superadmin'), async (c) => {
  * PATCH /api/admin/settings/app
  * Menyimpan pengaturan pembayaran umum. Khusus superadmin.
  */
-adminRoutes.patch('/settings/app', requireRole('superadmin'), async (c) => {
+adminRoutes.patch('/settings/app', requirePermission('pembayaran'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1293,7 +1325,7 @@ adminRoutes.patch('/settings/app', requireRole('superadmin'), async (c) => {
  * GET /api/admin/rekening
  * Daftar seluruh rekening tujuan pembayaran (maksimal 1 aktif). Khusus superadmin.
  */
-adminRoutes.get('/rekening', requireRole('superadmin'), async (c) => {
+adminRoutes.get('/rekening', requirePermission('pembayaran'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1311,7 +1343,7 @@ adminRoutes.get('/rekening', requireRole('superadmin'), async (c) => {
  * POST /api/admin/rekening
  * Menambahkan rekening tujuan baru. Jika diaktifkan, rekening lain otomatis dinonaktifkan.
  */
-adminRoutes.post('/rekening', requireRole('superadmin'), async (c) => {
+adminRoutes.post('/rekening', requirePermission('pembayaran'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1368,7 +1400,7 @@ adminRoutes.post('/rekening', requireRole('superadmin'), async (c) => {
  * PATCH /api/admin/rekening/:id
  * Mengubah data rekening atau status aktif/nonaktif (hanya 1 rekening bisa aktif).
  */
-adminRoutes.patch('/rekening/:id', requireRole('superadmin'), async (c) => {
+adminRoutes.patch('/rekening/:id', requirePermission('pembayaran'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1431,7 +1463,7 @@ adminRoutes.patch('/rekening/:id', requireRole('superadmin'), async (c) => {
  * DELETE /api/admin/rekening/:id
  * Menghapus rekening tujuan dari daftar.
  */
-adminRoutes.delete('/rekening/:id', requireRole('superadmin'), async (c) => {
+adminRoutes.delete('/rekening/:id', requirePermission('pembayaran'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1448,7 +1480,7 @@ adminRoutes.delete('/rekening/:id', requireRole('superadmin'), async (c) => {
  * GET /api/admin/wa-templates
  * Daftar 3 template WhatsApp (undangan, pengingat, lunas). Khusus superadmin.
  */
-adminRoutes.get('/wa-templates', requireRole('superadmin'), async (c) => {
+adminRoutes.get('/wa-templates', requirePermission('template_wa'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1466,7 +1498,7 @@ adminRoutes.get('/wa-templates', requireRole('superadmin'), async (c) => {
  * PATCH /api/admin/wa-templates/:id
  * Menyimpan isi/aktif template. Khusus superadmin.
  */
-adminRoutes.patch('/wa-templates/:id', requireRole('superadmin'), async (c) => {
+adminRoutes.patch('/wa-templates/:id', requirePermission('template_wa'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1497,7 +1529,7 @@ adminRoutes.patch('/wa-templates/:id', requireRole('superadmin'), async (c) => {
  * Membuat link wa.me terisi template untuk PIC grup tertentu.
  * Bisa diakses superadmin & bendahara.
  */
-adminRoutes.get('/grup/:id/wa-link', async (c) => {
+adminRoutes.get('/grup/:id/wa-link', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1614,7 +1646,7 @@ _Panitia ${namaAcara}_`);
  * GET /api/admin/addon-orders
  * Daftar semua order tambahan sewa (bisa difilter ?status= atau ?grup_id=)
  */
-adminRoutes.get('/addon-orders', async (c) => {
+adminRoutes.get('/addon-orders', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1665,7 +1697,7 @@ adminRoutes.get('/addon-orders', async (c) => {
  * POST /api/admin/grup/:id/addon-orders
  * Buat order tambahan sewa untuk grup yang sudah terdaftar/lunas
  */
-adminRoutes.post('/grup/:id/addon-orders', async (c) => {
+adminRoutes.post('/grup/:id/addon-orders', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1758,7 +1790,7 @@ adminRoutes.post('/grup/:id/addon-orders', async (c) => {
  * GET /api/admin/addon-orders/:orderId/wa-link
  * Membuat link WA tagihan atau konfirmasi lunas untuk order tambahan
  */
-adminRoutes.get('/addon-orders/:orderId/wa-link', async (c) => {
+adminRoutes.get('/addon-orders/:orderId/wa-link', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1785,7 +1817,7 @@ adminRoutes.get('/addon-orders/:orderId/wa-link', async (c) => {
  * PATCH /api/admin/addon-orders/:orderId/konfirmasi
  * Konfirmasi lunas order tambahan sewa + catat kas_transaksi
  */
-adminRoutes.patch('/addon-orders/:orderId/konfirmasi', async (c) => {
+adminRoutes.patch('/addon-orders/:orderId/konfirmasi', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1922,7 +1954,7 @@ adminRoutes.patch('/addon-orders/:orderId/konfirmasi', async (c) => {
  * PATCH /api/admin/addon-orders/:orderId/batal-lunas
  * Batalkan lunas order tambahan sewa dan catat jurnal pembalik khusus order ini
  */
-adminRoutes.patch('/addon-orders/:orderId/batal-lunas', async (c) => {
+adminRoutes.patch('/addon-orders/:orderId/batal-lunas', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -1992,7 +2024,7 @@ adminRoutes.patch('/addon-orders/:orderId/batal-lunas', async (c) => {
  * PATCH /api/admin/addon-orders/:orderId/tolak
  * Tolak bukti pembayaran order tambahan sewa
  */
-adminRoutes.patch('/addon-orders/:orderId/tolak', async (c) => {
+adminRoutes.patch('/addon-orders/:orderId/tolak', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 
@@ -2024,7 +2056,7 @@ adminRoutes.patch('/addon-orders/:orderId/tolak', async (c) => {
  * DELETE /api/admin/addon-orders/:orderId
  * Hapus order tambahan (hanya jika belum lunas)
  */
-adminRoutes.delete('/addon-orders/:orderId', async (c) => {
+adminRoutes.delete('/addon-orders/:orderId', requirePermission('peserta'), async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
 

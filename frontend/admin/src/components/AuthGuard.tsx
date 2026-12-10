@@ -25,6 +25,14 @@ export function AuthGuard() {
           localStorage.removeItem('token');
           localStorage.removeItem('user');
           navigate('/login');
+          return;
+        }
+        if (res.ok && !cancelled) {
+          const data = await res.json().catch(() => null);
+          if (data?.user) {
+            localStorage.setItem('user', JSON.stringify(data.user));
+            window.dispatchEvent(new Event('rbac-user-updated'));
+          }
         }
       } catch {
         /* gangguan jaringan: jangan paksa logout */

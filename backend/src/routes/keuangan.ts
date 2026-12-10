@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
-import { authMiddleware, requireRole, AdminJwtPayload } from '../middlewares/auth';
+import { authMiddleware, requirePermission, AdminJwtPayload } from '../middlewares/auth';
 
 type Bindings = {
   DB: D1Database;
@@ -16,7 +16,7 @@ export const keuanganRoutes = new Hono<{ Bindings: Bindings; Variables: Variable
 
 // Seluruh endpoint keuangan hanya untuk admin terautentikasi dengan role bendahara/superadmin.
 keuanganRoutes.use('/*', authMiddleware);
-keuanganRoutes.use('/*', requireRole('bendahara'));
+keuanganRoutes.use('/*', requirePermission('keuangan'));
 
 /**
  * Potongan SQL "baris efektif" untuk buku kas.

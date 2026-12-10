@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PembayaranSetting } from './pembayaran-setting';
 import { TemplateWaSetting } from './template-wa-setting';
@@ -198,15 +198,10 @@ export function Pengaturan() {
     return DEFAULT_ROLES;
   });
 
-  const rolesSyncedFromServer = useRef(false);
-
   // Sinkronisasi roles dari backend saat halaman dibuka
   useEffect(() => {
     const token = localStorage.getItem('token');
-    if (!token) {
-      rolesSyncedFromServer.current = true;
-      return;
-    }
+    if (!token) return;
     let cancelled = false;
     (async () => {
       try {
@@ -217,12 +212,11 @@ export function Pengaturan() {
           const data = await res.json();
           if (Array.isArray(data?.roles) && data.roles.length > 0) {
             setRoles(data.roles);
+            localStorage.setItem('evenscan_rbac_roles', JSON.stringify(data.roles));
           }
         }
       } catch (err) {
         console.error('Gagal memuat RBAC roles dari server:', err);
-      } finally {
-        if (!cancelled) rolesSyncedFromServer.current = true;
       }
     })();
     return () => {
@@ -230,30 +224,37 @@ export function Pengaturan() {
     };
   }, []);
 
-  // Simpan perubahan role ke localStorage dan backend secara otomatis
-  useEffect(() => {
+  // Simpan perubahan role ke localStorage dan backend secara eksplisit
+  const persistRolesToServer = async (nextRoles: RoleDefinition[]): Promise<boolean> => {
+    setRoles(nextRoles);
     try {
-      localStorage.setItem('evenscan_rbac_roles', JSON.stringify(roles));
+      localStorage.setItem('evenscan_rbac_roles', JSON.stringify(nextRoles));
     } catch (err) {
       console.error('Error saving roles to localStorage:', err);
     }
 
-    if (!rolesSyncedFromServer.current) return;
-    if (currentUser?.role !== 'superadmin') return;
     const token = localStorage.getItem('token');
-    if (!token) return;
-
-    fetch(`${API_URL}/api/admin/rbac/roles`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ roles }),
-    }).catch((err) => {
-      console.error('Gagal menyimpan RBAC roles ke server:', err);
-    });
-  }, [roles, currentUser?.role]);
+    if (!token) return false;
+    try {
+      const res = await fetch(`${API_URL}/api/admin/rbac/roles`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ roles: nextRoles }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert(errData.error || 'Gagal menyimpan konfigurasi role ke server.');
+        return false;
+      }
+      return true;
+    } catch (err: any) {
+      alert('Gagal terhubung ke server saat menyimpan role: ' + (err?.message || 'Error'));
+      return false;
+    }
+  };
 
   // State Form Halaman Baru Buat Role Baru
   const [newRoleNama, setNewRoleNama] = useState('');
@@ -273,6 +274,16 @@ export function Pengaturan() {
   // State Hapus Role Kustom
   const [roleToDelete, setRoleToDelete] = useState<RoleDefinition | null>(null);
   const [roleDeleteAlertMsg, setRoleDeleteAlertMsg] = useState('');
+
+  // State Edit Profil Pengguna (Detail Pengguna di Tab Tambah Pengguna)
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editUserNama, setEditUserNama] = useState('');
+  const [editUserUsername, setEditUserUsername] = useState('');
+  const [editUserRole, setEditUserRole] = useState('');
+  const [editUserPassword, setEditUserPassword] = useState('');
+  const [savingUserEdit, setSavingUserEdit] = useState(false);
+  const [editUserError, setEditUserError] = useState('');
+  const [editUserSuccess, setEditUserSuccess] = useState('');
 
   // Form Tambah User
   const [newNama, setNewNama] = useState('');
@@ -473,7 +484,7 @@ export function Pengaturan() {
     }
   };
 
-  const handleSaveNewRole = (e: React.FormEvent) => {
+  const handleSaveNewRole = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateRoleSubmitted(true);
 
@@ -508,7 +519,9 @@ export function Pengaturan() {
       permissions: newRolePermissions,
     };
 
-    setRoles((prev) => [...prev, newRoleObj]);
+    const nextRoles = [...roles, newRoleObj];
+    const ok = await persistRolesToServer(nextRoles);
+    if (!ok) return;
     setLastCreatedRole(newRoleObj);
     setCreatedRoleSuccessModal(true);
   };
@@ -532,15 +545,15 @@ export function Pengaturan() {
     );
   };
 
-  const handleSaveDetailRolePermissions = (roleId: string) => {
+  const handleSaveDetailRolePermissions = async (roleId: string) => {
     if (detailEditPermissions.length === 0) {
       alert('Role harus memiliki minimal satu hak akses modul aktif.');
       return;
     }
 
-    setRoles((prev) =>
-      prev.map((r) => (r.id === roleId ? { ...r, permissions: detailEditPermissions } : r))
-    );
+    const nextRoles = roles.map((r) => (r.id === roleId ? { ...r, permissions: detailEditPermissions } : r));
+    const ok = await persistRolesToServer(nextRoles);
+    if (!ok) return;
 
     setIsEditingRolePermissions(false);
     setEditRoleSuccessModal(true);
@@ -564,10 +577,12 @@ export function Pengaturan() {
     setRoleToDelete(role);
   };
 
-  const confirmDeleteRole = () => {
+  const confirmDeleteRole = async () => {
     if (!roleToDelete || roleToDelete.isSystem) return;
 
-    setRoles((prev) => prev.filter((r) => r.id !== roleToDelete.id));
+    const nextRoles = roles.filter((r) => r.id !== roleToDelete.id);
+    const ok = await persistRolesToServer(nextRoles);
+    if (!ok) return;
     setRoleToDelete(null);
     backToRbacAkses();
   };
@@ -1011,6 +1026,73 @@ export function Pengaturan() {
   /**
    * Render Komponen Halaman Profil Pengguna
    */
+  const startEditUser = (targetUser: AdminUser) => {
+    setEditingUserId(targetUser.id);
+    setEditUserNama(targetUser.nama || '');
+    setEditUserUsername(targetUser.username || '');
+    setEditUserRole(targetUser.role || 'panitia');
+    setEditUserPassword('');
+    setEditUserError('');
+    setEditUserSuccess('');
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent, targetUser: AdminUser) => {
+    e.preventDefault();
+    setEditUserError('');
+    setEditUserSuccess('');
+
+    if (!editUserNama.trim() || !editUserUsername.trim()) {
+      setEditUserError('Nama lengkap dan username wajib diisi.');
+      return;
+    }
+    if (editUserPassword && editUserPassword.length < 6) {
+      setEditUserError('Password baru minimal 6 karakter.');
+      return;
+    }
+
+    setSavingUserEdit(true);
+    try {
+      const token = localStorage.getItem('token');
+      const payload: Record<string, string> = {
+        nama: editUserNama.trim(),
+        username: editUserUsername.trim().toLowerCase(),
+        role: editUserRole,
+      };
+      if (editUserPassword) {
+        payload.password = editUserPassword;
+      }
+
+      const res = await fetch(`${API_URL}/api/admin/users/${targetUser.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setEditUserError(data.error || 'Gagal memperbarui data pengguna.');
+        return;
+      }
+
+      await fetchUsers();
+      if (targetUser.id === currentUser?.id && data.user) {
+        const updatedCurrent = { ...currentUser, ...data.user };
+        setCurrentUser(updatedCurrent);
+        localStorage.setItem('user', JSON.stringify(updatedCurrent));
+        window.dispatchEvent(new Event('rbac-user-updated'));
+      }
+      setEditingUserId(null);
+      setEditUserPassword('');
+      setEditUserSuccess('Data pengguna berhasil diperbarui.');
+    } catch (err: any) {
+      setEditUserError(err?.message || 'Gagal terhubung ke server.');
+    } finally {
+      setSavingUserEdit(false);
+    }
+  };
+
   const renderUserProfileView = (
     user: AdminUser,
     isSelf: boolean,
@@ -1019,6 +1101,8 @@ export function Pengaturan() {
   ) => {
     const isMaster = user.id === 'admin_master';
     const canDelete = currentUser?.role === 'superadmin' && !isSelf && !isMaster;
+    const canEdit = currentUser?.role === 'superadmin';
+    const isEditingThisUser = editingUserId === user.id;
     const userRoleDef = roles.find((r) => r.id === user.role || r.nama.toLowerCase() === user.role.toLowerCase());
 
     const hasPermission = (permId: string) => {
@@ -1074,8 +1158,130 @@ export function Pengaturan() {
                   Terdaftar: {formatDate(user.created_at)}
                 </span>
               )}
+              {canEdit && !isEditingThisUser && (
+                <button
+                  type="button"
+                  onClick={() => startEditUser(user)}
+                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-[#06305d] border border-sky-200 text-xs font-bold transition active:scale-95 cursor-pointer"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                  </svg>
+                  <span>Edit Profil</span>
+                </button>
+              )}
             </div>
           </div>
+
+          {editUserSuccess && (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold px-4 py-2.5">
+              {editUserSuccess}
+            </div>
+          )}
+
+          {canEdit && isEditingThisUser && (
+            <form
+              onSubmit={(e) => handleSaveUserEdit(e, user)}
+              className="p-4 sm:p-5 rounded-2xl border border-sky-200 bg-sky-50/50 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-black text-slate-900">Edit Data Pengguna</h4>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingUserId(null);
+                    setEditUserError('');
+                  }}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+
+              {editUserError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold px-3 py-2">
+                  {editUserError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Nama Lengkap</label>
+                  <input
+                    type="text"
+                    value={editUserNama}
+                    onChange={(e) => setEditUserNama(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#06305d]"
+                    placeholder="Nama lengkap"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Username</label>
+                  <input
+                    type="text"
+                    value={editUserUsername}
+                    onChange={(e) => setEditUserUsername(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#06305d]"
+                    placeholder="username"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Role / Wewenang</label>
+                  <select
+                    value={editUserRole}
+                    onChange={(e) => setEditUserRole(e.target.value)}
+                    disabled={isMaster || isSelf}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#06305d]"
+                  >
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.nama}
+                      </option>
+                    ))}
+                  </select>
+                  {(isMaster || isSelf) && (
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      Role akun master / akun sendiri tidak dapat diubah di sini.
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Password Baru <span className="font-normal text-slate-400">(opsional)</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={editUserPassword}
+                    onChange={(e) => setEditUserPassword(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#06305d]"
+                    placeholder="Kosongkan jika tidak diganti"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingUserId(null);
+                    setEditUserError('');
+                  }}
+                  className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUserEdit}
+                  className="px-4 py-2 rounded-xl bg-[#06305d] hover:bg-[#0a4583] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  {savingUserEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="pt-5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div className="p-3.5 bg-slate-50 rounded-2xl">

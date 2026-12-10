@@ -242,6 +242,85 @@ adminRoutes.post('/users', async (c) => {
 });
 
 /**
+ * PATCH /api/admin/users/:id
+ * Memperbarui data admin/pengguna (Khusus Superadmin)
+ */
+adminRoutes.patch('/users/:id', async (c) => {
+  const currentUser = c.get('user');
+  if (!currentUser || currentUser.role !== 'superadmin') {
+    return c.json({ error: 'Akses terbatas hanya untuk Superadmin' }, 403);
+  }
+
+  const db = c.env.DB;
+  if (!db) {
+    return c.json({ error: 'Database tidak terhubung' }, 500);
+  }
+
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+
+  try {
+    const target = await db
+      .prepare(`SELECT id, username, nama, role FROM admin_users WHERE id = ?`)
+      .bind(id)
+      .first<{ id: string; username: string; nama: string; role: string }>();
+
+    if (!target) {
+      return c.json({ error: 'Pengguna tidak ditemukan' }, 404);
+    }
+
+    const nama = typeof body.nama === 'string' ? body.nama.trim() : target.nama;
+    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : target.username;
+    const requestedRole = typeof body.role === 'string' ? body.role.trim().toLowerCase() : target.role;
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!nama || !username) {
+      return c.json({ error: 'Nama dan username wajib diisi' }, 400);
+    }
+    if (!requestedRole || requestedRole.length < 2) {
+      return c.json({ error: 'Role wajib diisi (minimal 2 karakter)' }, 400);
+    }
+    if (password && password.length < 6) {
+      return c.json({ error: 'Password baru minimal 6 karakter' }, 400);
+    }
+
+    const isProtectedSuperadmin = id === 'admin_master' || id === currentUser.id;
+    const finalRole = isProtectedSuperadmin ? target.role : requestedRole;
+
+    if (username !== target.username) {
+      const duplicate = await db
+        .prepare(`SELECT id FROM admin_users WHERE username = ? AND id != ?`)
+        .bind(username, id)
+        .first();
+      if (duplicate) {
+        return c.json({ error: 'Username sudah digunakan pengguna lain' }, 400);
+      }
+    }
+
+    if (password) {
+      const passwordHash = await hashPassword(password);
+      await db
+        .prepare(`UPDATE admin_users SET nama = ?, username = ?, role = ?, password_hash = ? WHERE id = ?`)
+        .bind(nama, username, finalRole, passwordHash, id)
+        .run();
+    } else {
+      await db
+        .prepare(`UPDATE admin_users SET nama = ?, username = ?, role = ? WHERE id = ?`)
+        .bind(nama, username, finalRole, id)
+        .run();
+    }
+
+    return c.json({
+      success: true,
+      message: 'Data pengguna berhasil diperbarui',
+      user: { id, username, nama, role: finalRole },
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal memperbarui pengguna: ' + err.message }, 500);
+  }
+});
+
+/**
  * DELETE /api/admin/users/:id
  * Menghapus admin/pengguna (Khusus Superadmin)
  */

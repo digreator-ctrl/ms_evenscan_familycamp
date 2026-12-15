@@ -5,7 +5,17 @@ import { getRbacRoles, saveRbacRoles, resolveUserPermissions } from '../services
 import { WALinkService, renderWaTemplate, ensureWaLtr } from '../services/wa-link';
 import { verifyPassword, hashPassword } from '../services/auth-helper';
 import { StorageService } from '../services/storage';
-import { getKategoriUsia, getKategoriUsiaLabel, isBerbayar, KATEGORI_USIA } from '../services/peserta-rules';
+import { getKategoriUsia, getKategoriUsiaLabel, isBerbayar, KATEGORI_USIA, ambilNomorUrutGrup, formatNomorPeserta } from '../services/peserta-rules';
+import {
+  LABEL_JENIS_PERUBAHAN,
+  getKatalogSewa,
+  getSewaLunasGrup,
+  getSewaDetailGrup,
+  enrichAnggotaProvenance,
+  parseJsonSafe,
+  validasiStokSewa,
+  type JenisPerubahan,
+} from '../services/perubahan';
 
 type Bindings = {
   DB: D1Database;
@@ -538,12 +548,197 @@ adminRoutes.get('/grup/:id', requirePermission('peserta'), async (c) => {
       });
     }
 
+    const perubahanRes = await db
+      .prepare(`SELECT * FROM perubahan_requests WHERE grup_id = ? ORDER BY created_at DESC`)
+      .bind(id)
+      .all<any>();
+    const perubahanRequests = [];
+    for (const reqRow of perubahanRes.results || []) {
+      const enriched = await enrichPerubahanRequest(db, reqRow);
+      // Baris lama yang ditolak sebelum perbaikan bisa masih menyimpan
+      // refund_status menunggu; itu bukan kewajiban. Nominal tetap riwayat.
+      if (enriched.status === 'ditolak' && enriched.refund_status === 'menunggu_keputusan_admin') {
+        enriched.refund_status = 'tidak_ada';
+      }
+      perubahanRequests.push(enriched);
+    }
+
+    const buktiTransfer: any[] = [];
+    if (grup.bukti_url) {
+      buktiTransfer.push({
+        id: `awal-${grup.id}`,
+        jenis: 'pendaftaran_awal',
+        label: 'Pendaftaran Awal',
+        bukti_url: grup.bukti_url,
+        status: grup.status,
+        total: grup.grand_total,
+        nominal_dibayar: grup.nominal_dibayar,
+        waktu: grup.paid_at || grup.created_at,
+        confirmed_at: grup.confirmed_at,
+        confirmed_by: grup.confirmed_by,
+        alasan_tolak: grup.alasan_tolak,
+      });
+    }
+    for (const ord of addonOrders) {
+      if (!ord.bukti_url || ord.bukti_url === 'null') continue;
+      buktiTransfer.push({
+        id: `addon-${ord.id}`,
+        jenis: 'tambah_sewa',
+        label: 'Tambah Sewa via Link — Tagihan Tambahan Sewa',
+        bukti_url: ord.bukti_url,
+        status: ord.status,
+        total: ord.total,
+        nominal_dibayar: ord.nominal_dibayar,
+        waktu: ord.paid_at || ord.created_at,
+        confirmed_at: ord.confirmed_at,
+        confirmed_by: ord.confirmed_by,
+        alasan_tolak: ord.alasan_tolak,
+        rincian: (ord.items || []).map((it: any) => `${it.nama_item} x${it.qty}`).join(', '),
+      });
+    }
+    for (const reqRow of perubahanRequests) {
+      if (!reqRow.submitted_at) continue;
+      const jenisPerubahan = (reqRow.jenis || 'tambah_peserta') as JenisPerubahan;
+      const ringkasan = reqRow.snapshot_after?.ringkasan || [];
+      const buktiUrlPerubahan = reqRow.bukti_url && reqRow.bukti_url !== 'null' ? reqRow.bukti_url : null;
+      if (buktiUrlPerubahan || Number(reqRow.total || 0) === 0) {
+        buktiTransfer.push({
+          id: `perubahan-${reqRow.id}`,
+          jenis: jenisPerubahan,
+          label: LABEL_JENIS_PERUBAHAN[jenisPerubahan] || 'Perubahan Pendaftaran',
+          bukti_url: buktiUrlPerubahan,
+          status: reqRow.status,
+          total: reqRow.total,
+          delta_total: reqRow.delta_total || 0,
+          refund_nominal: reqRow.refund_nominal || 0,
+          refund_status: reqRow.refund_status || 'tidak_ada',
+          nominal_dibayar: reqRow.nominal_dibayar,
+          waktu: reqRow.paid_at || reqRow.submitted_at || reqRow.created_at,
+          confirmed_at: reqRow.confirmed_at,
+          confirmed_by: reqRow.confirmed_by,
+          alasan_tolak: reqRow.alasan_tolak,
+          rincian: ringkasan.length ? ringkasan.join('; ') : (reqRow.items || []).map((it: any) => it.nama).join(', '),
+        });
+      }
+      if (reqRow.refund_bukti_url || reqRow.refund_processed_at) {
+        buktiTransfer.push({
+          id: `refund-${reqRow.id}`,
+          jenis: 'refund_perubahan',
+          label: `Refund / Saldo Kredit — ${LABEL_JENIS_PERUBAHAN[jenisPerubahan] || 'Perubahan'}`,
+          bukti_url: reqRow.refund_bukti_url,
+          status: reqRow.refund_status,
+          total: reqRow.refund_nominal || 0,
+          delta_total: reqRow.delta_total || 0,
+          refund_nominal: reqRow.refund_nominal || 0,
+          refund_status: reqRow.refund_status,
+          nominal_dibayar: reqRow.refund_nominal || 0,
+          waktu: reqRow.refund_processed_at || reqRow.confirmed_at || reqRow.submitted_at,
+          confirmed_at: reqRow.refund_processed_at,
+          confirmed_by: reqRow.refund_processed_by,
+          alasan_tolak: null,
+          rincian: [reqRow.refund_metode, reqRow.refund_catatan].filter(Boolean).join(' — '),
+        });
+      }
+    }
+    buktiTransfer.sort((a, b) => String(a.waktu || '').localeCompare(String(b.waktu || '')));
+
+    // Riwayat Perubahan via Link menggabungkan pengajuan link perubahan
+    // 12 jam DAN tagihan tambahan sewa lama (addon_orders) yang juga masuk
+    // lewat link tambah-sewa, agar riwayatnya tidak hilang/terpisah.
+    // Baris dibedakan lewat `sumber` supaya aksi ACC masing-masing tetap
+    // memakai endpoint aslinya.
+    const statusLabelRiwayat = (sumber: string, status: string) =>
+      status === 'lunas'
+        ? sumber === 'tagihan_tambahan_sewa'
+          ? 'Lunas'
+          : 'Disetujui'
+        : status === 'menunggu_verifikasi'
+          ? 'Menunggu'
+          : status === 'menunggu_pembayaran'
+            ? 'Menunggu Pembayaran'
+            : status === 'ditolak'
+              ? 'Ditolak'
+              : status;
+    const riwayatPerubahan = [
+      ...perubahanRequests
+        .filter((r: any) => r.submitted_at)
+        .map((r: any) => {
+          const buktiUrl = r.bukti_url && r.bukti_url !== 'null' ? r.bukti_url : null;
+          const ringkasan = r.snapshot_after?.ringkasan || [];
+          return {
+            sumber: 'perubahan_link',
+            id: r.id,
+            waktu: r.submitted_at,
+            jenis_label: r.jenis_label || 'Perubahan Pendaftaran',
+            rincian: ringkasan.length
+              ? ringkasan
+              : (r.items || []).map((it: any) => `${it.nama} (${it.peran}, ${it.usia} th)`),
+            delta_total: Number(r.delta_total || 0),
+            total: Number(r.total || 0),
+            kekurangan:
+              r.status === 'menunggu_verifikasi' || r.status === 'menunggu_pembayaran'
+                ? Number(r.total || 0)
+                : 0,
+            status: r.status,
+            status_label: statusLabelRiwayat('perubahan_link', r.status),
+            refund_nominal: Number(r.refund_nominal || 0),
+            refund_status: r.refund_status || 'tidak_ada',
+            bukti_id: buktiUrl || Number(r.total || 0) === 0 ? `perubahan-${r.id}` : null,
+            bukti_url: buktiUrl,
+            catatan: r.catatan || null,
+            alasan_tolak: r.alasan_tolak || null,
+            confirmed_at: r.confirmed_at || null,
+            confirmed_by: r.confirmed_by || null,
+            submitted_by: r.submitted_by || 'Peserta',
+            request: r,
+            order: null,
+          };
+        }),
+      ...addonOrders.map((ord: any) => {
+        const buktiUrl = ord.bukti_url && ord.bukti_url !== 'null' ? ord.bukti_url : null;
+        return {
+          sumber: 'tagihan_tambahan_sewa',
+          id: ord.id,
+          waktu: ord.paid_at || ord.created_at,
+          jenis_label: 'Tambah Sewa via Link — Tagihan Tambahan Sewa',
+          rincian: (ord.items || []).map(
+            (it: any) => `${it.nama_item} x${it.qty} — Rp ${Number(it.subtotal || 0).toLocaleString('id-ID')}`
+          ),
+          delta_total: Number(ord.total || 0),
+          total: Number(ord.total || 0),
+          kekurangan:
+            ord.status === 'lunas' || ord.status === 'ditolak'
+              ? 0
+              : Math.max(Number(ord.total || 0) - Number(ord.nominal_dibayar || 0), 0),
+          status: ord.status,
+          status_label: statusLabelRiwayat('tagihan_tambahan_sewa', ord.status),
+          refund_nominal: 0,
+          refund_status: 'tidak_ada',
+          bukti_id: buktiUrl ? `addon-${ord.id}` : null,
+          bukti_url: buktiUrl,
+          catatan: ord.catatan || null,
+          alasan_tolak: ord.alasan_tolak || null,
+          confirmed_at: ord.confirmed_at || null,
+          confirmed_by: ord.confirmed_by || null,
+          submitted_by: ord.created_by || 'Admin',
+          request: null,
+          order: ord,
+        };
+      }),
+    ].sort((a, b) => String(b.waktu || '').localeCompare(String(a.waktu || '')));
+
     return c.json({
       data: {
         ...grup,
-        anggota: anggotaRes.results || [],
+        anggota: await enrichAnggotaProvenance(db, id, anggotaRes.results || []),
         addons: addonsRes.results || [],
         addon_orders: addonOrders,
+        perubahan_requests: perubahanRequests,
+        riwayat_perubahan: riwayatPerubahan,
+        bukti_transfer: buktiTransfer,
+        // Item sewa yang sedang sah dimiliki grup (net, termasuk satuan yang
+        // sudah terlanjur disewa) untuk section Barang/Item Add-on di admin.
+        sewa_saat_ini: await getSewaDetailGrup(db, id),
       },
     });
   } catch (err: any) {
@@ -651,7 +846,7 @@ adminRoutes.patch('/grup/:id/konfirmasi', requirePermission('peserta'), async (c
     const existingKas = await db
       .prepare(
         `SELECT id FROM kas_transaksi
-         WHERE grup_id = ? AND addon_order_id IS NULL AND reversal_of IS NULL
+         WHERE grup_id = ? AND addon_order_id IS NULL AND perubahan_request_id IS NULL AND reversal_of IS NULL
            AND id NOT IN (SELECT reversal_of FROM kas_transaksi WHERE reversal_of IS NOT NULL)
          LIMIT 1`
       )
@@ -815,7 +1010,7 @@ adminRoutes.patch('/grup/:id/batal-lunas', requirePermission('peserta'), async (
     const rows = await db
       .prepare(
         `SELECT * FROM kas_transaksi
-         WHERE grup_id = ? AND addon_order_id IS NULL AND dibatalkan = 0 AND reversal_of IS NULL
+         WHERE grup_id = ? AND addon_order_id IS NULL AND perubahan_request_id IS NULL AND dibatalkan = 0 AND reversal_of IS NULL
            AND id NOT IN (SELECT reversal_of FROM kas_transaksi WHERE reversal_of IS NOT NULL)`
       )
       .bind(id)
@@ -923,6 +1118,8 @@ adminRoutes.delete('/grup/:id', requirePermission('peserta'), async (c) => {
       } catch (fileErr) {}
     }
 
+    await db.prepare(`DELETE FROM perubahan_items WHERE request_id IN (SELECT id FROM perubahan_requests WHERE grup_id = ?)`).bind(id).run();
+    await db.prepare(`DELETE FROM perubahan_requests WHERE grup_id = ?`).bind(id).run();
     await db.prepare(`DELETE FROM pendaftaran_addons WHERE grup_id = ?`).bind(id).run();
     await db.prepare(`DELETE FROM anggota WHERE grup_id = ?`).bind(id).run();
     await db.prepare(`DELETE FROM pendaftaran_grup WHERE id = ?`).bind(id).run();
@@ -2153,3 +2350,903 @@ adminRoutes.delete('/addon-orders/:orderId', requirePermission('peserta'), async
     return c.json({ error: 'Gagal menghapus order tambahan: ' + err.message }, 500);
   }
 });
+
+// =========================================================================
+// SATU LINK PERUBAHAN (Admin membuat link 12 jam; peserta memilih 1 dari 3 perubahan)
+// =========================================================================
+
+const PERUBAHAN_LINK_HOURS = 12;
+
+function isPerubahanRequestExpired(reqRow: any): boolean {
+  const expires = Date.parse(reqRow?.expires_at || '');
+  return Number.isFinite(expires) && expires <= Date.now();
+}
+
+async function enrichPerubahanRequest(db: D1Database, reqRow: any) {
+  const itemsRes = await db
+    .prepare(`SELECT * FROM perubahan_items WHERE request_id = ? ORDER BY created_at ASC`)
+    .bind(reqRow.id)
+    .all();
+  const jenis = (reqRow.jenis || 'tambah_peserta') as JenisPerubahan;
+  return {
+    ...reqRow,
+    jenis,
+    jenis_label: LABEL_JENIS_PERUBAHAN[jenis] || 'Perubahan Pendaftaran',
+    snapshot_before: parseJsonSafe<any>(reqRow.snapshot_before, null),
+    snapshot_after: parseJsonSafe<any>(reqRow.snapshot_after, null),
+    expired: isPerubahanRequestExpired(reqRow),
+    items: itemsRes.results || [],
+  };
+}
+
+async function buildPerubahanWa(
+  db: D1Database,
+  pesertaBaseUrl: string | undefined,
+  reqRow: any,
+  grup: any,
+  items: any[],
+  jenis: 'link' | 'lunas'
+) {
+  const namaAcaraRow = await db.prepare(`SELECT value FROM app_settings WHERE key = 'nama_acara'`).first<{ value: string }>();
+  const namaAcara = namaAcaraRow?.value || 'Family Camp';
+  const baseUrl = (pesertaBaseUrl || 'http://localhost:3001').replace(/\/+$/, '');
+  const linkTambah = `${baseUrl}/perubahan?token=${encodeURIComponent(reqRow.request_token)}`;
+  const expiresLabel = new Date(reqRow.expires_at).toLocaleString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Jakarta',
+  });
+  const snapshotAfter = parseJsonSafe<any>(reqRow.snapshot_after, null);
+  const jenisLabel = LABEL_JENIS_PERUBAHAN[(reqRow.jenis || 'tambah_peserta') as JenisPerubahan] || 'Perubahan Pendaftaran';
+  const rincian = snapshotAfter?.ringkasan?.length
+    ? snapshotAfter.ringkasan.map((r: string) => `- ${r}`).join('\n')
+    : items.map((i) => `- ${i.nama} (${i.peran}, ${i.usia} th)`).join('\n');
+
+  const pesan =
+    jenis === 'lunas'
+      ? ensureWaLtr(`بسم الله
+السلام عليكم ورحمة الله وبركاته
+Halo *${grup.pic_nama}*,
+
+Alhamdulillah, pengajuan *${jenisLabel}* *${namaAcara}* untuk grup Anda (${grup.nomor_grup || grup.pic_nama}) telah kami verifikasi *LUNAS* ✅
+
+Rincian perubahan:
+${rincian}
+Total Dibayar: *Rp ${Number(reqRow.nominal_dibayar ?? reqRow.total ?? 0).toLocaleString('id-ID')}*
+
+Data terbaru dan QR peserta dapat dilihat melalui halaman cek status pendaftaran Anda.
+
+جزاكم الله خيرا
+_Panitia ${namaAcara}_`)
+      : ensureWaLtr(`بسم الله
+السلام عليكم ورحمة الله وبركاته
+Halo *${grup.pic_nama}*,
+
+Berikut link khusus perubahan pendaftaran *${namaAcara}* grup Anda (${grup.nomor_grup || grup.pic_nama}):
+
+🔗 ${linkTambah}
+
+Di dalam satu link ini ada dua pilihan: tambah atau edit peserta, dan tambah atau edit paket sewa (Paket A/B/C). Pilih satu perubahan, isi datanya, transfer bila ada kekurangan biaya, lalu unggah bukti pembayaran melalui link tersebut. Perubahan baru berlaku setelah admin memverifikasi.
+Link hanya berlaku 12 jam, sampai *${expiresLabel} WIB*. Jika sudah kedaluwarsa, silakan meminta link baru kepada admin.
+
+جزاكم الله خيرا
+_Panitia ${namaAcara}_`);
+
+  const cleanPhone = WALinkService.normalizePhoneNumber(grup.pic_whatsapp || '');
+  return {
+    link_perubahan: linkTambah,
+    link_tambah_peserta: linkTambah,
+    pesan,
+    wa_url: `https://wa.me/${cleanPhone}?text=${encodeURIComponent(pesan)}`,
+  };
+}
+
+/**
+ * GET /api/admin/perubahan-requests
+ * Daftar permintaan perubahan pendaftaran (filter ?status= atau ?grup_id=)
+ */
+adminRoutes.get('/perubahan-requests', requirePermission('peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const status = c.req.query('status');
+  const grupId = c.req.query('grup_id');
+  try {
+    let sql = `
+      SELECT r.*, g.pic_nama, g.pic_whatsapp, g.nomor_grup, g.status AS grup_status
+      FROM perubahan_requests r
+      JOIN pendaftaran_grup g ON g.id = r.grup_id
+      WHERE 1=1
+    `;
+    const params: any[] = [];
+    if (status && status !== 'semua') {
+      sql += ` AND r.status = ?`;
+      params.push(status);
+    }
+    if (grupId) {
+      sql += ` AND r.grup_id = ?`;
+      params.push(grupId);
+    }
+    sql += ` ORDER BY r.created_at DESC`;
+    const stmt = db.prepare(sql);
+    const res = params.length ? await stmt.bind(...params).all<any>() : await stmt.all<any>();
+    const enriched = [];
+    for (const row of res.results || []) enriched.push(await enrichPerubahanRequest(db, row));
+    return c.json({ data: enriched, total: enriched.length });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal mengambil daftar perubahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * POST /api/admin/grup/:id/perubahan-requests
+ * Buat satu link perubahan 12 jam (dua pilihan) untuk grup yang sudah lunas.
+ * Link lama yang belum diisi dibatalkan agar hanya ada satu link aktif.
+ */
+adminRoutes.post('/grup/:id/perubahan-requests', requirePermission('peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const grupId = c.req.param('id');
+  const user = c.get('user');
+  const actor = user?.nama || user?.username || 'Panitia';
+  const body = await c.req.json().catch(() => ({}));
+  const catatan = typeof body.catatan === 'string' && body.catatan.trim() ? body.catatan.trim() : null;
+
+  try {
+    const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(grupId).first<any>();
+    if (!grup) return c.json({ error: 'Grup tidak ditemukan' }, 404);
+    if (grup.status !== 'lunas') {
+      return c.json({ error: 'Link perubahan hanya dapat dibuat untuk pendaftaran yang sudah LUNAS.' }, 409);
+    }
+
+    const pending = await db
+      .prepare(
+        `SELECT id FROM perubahan_requests
+         WHERE grup_id = ? AND status = 'menunggu_verifikasi'
+         LIMIT 1`
+      )
+      .bind(grupId)
+      .first();
+    if (pending) {
+      return c.json(
+        { error: 'Masih ada pengajuan perubahan yang menunggu verifikasi. Selesaikan verifikasi itu terlebih dahulu.' },
+        409
+      );
+    }
+
+    await db
+      .prepare(
+        `UPDATE perubahan_requests
+         SET status = 'dibatalkan'
+         WHERE grup_id = ? AND status = 'menunggu_pengisian'`
+      )
+      .bind(grupId)
+      .run();
+
+    const requestId = 'prb_' + nanoid(12);
+    const requestToken = 'prb_' + nanoid(32);
+    const expiresAt = new Date(Date.now() + PERUBAHAN_LINK_HOURS * 60 * 60 * 1000).toISOString();
+
+    await db
+      .prepare(
+        `INSERT INTO perubahan_requests (
+          id, grup_id, request_token, status, catatan, created_by, expires_at
+        ) VALUES (?, ?, ?, 'menunggu_pengisian', ?, ?, ?)`
+      )
+      .bind(requestId, grupId, requestToken, catatan, actor, expiresAt)
+      .run();
+
+    const reqRow = await db.prepare(`SELECT * FROM perubahan_requests WHERE id = ?`).bind(requestId).first<any>();
+    const wa = await buildPerubahanWa(db, c.env.PESERTA_BASE_URL, reqRow, grup, [], 'link');
+
+    return c.json(
+      {
+        success: true,
+        message: 'Satu link perubahan berhasil dibuat dan berlaku 12 jam.',
+        data: await enrichPerubahanRequest(db, reqRow),
+        link_perubahan: wa.link_perubahan,
+        link_tambah_peserta: wa.link_tambah_peserta,
+        wa_url: wa.wa_url,
+        pesan: wa.pesan,
+        expires_at: expiresAt,
+      },
+      201
+    );
+  } catch (err: any) {
+    return c.json({ error: 'Gagal membuat link perubahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * GET /api/admin/perubahan-requests/:requestId/wa-link?jenis=link|lunas
+ */
+adminRoutes.get('/perubahan-requests/:requestId/wa-link', requirePermission('peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const requestId = c.req.param('requestId');
+  const jenis = c.req.query('jenis') === 'lunas' ? 'lunas' : 'link';
+  try {
+    const reqRow = await db.prepare(`SELECT * FROM perubahan_requests WHERE id = ?`).bind(requestId).first<any>();
+    if (!reqRow) return c.json({ error: 'Permintaan perubahan tidak ditemukan' }, 404);
+    if (jenis === 'link' && (reqRow.status !== 'menunggu_pengisian' || isPerubahanRequestExpired(reqRow))) {
+      return c.json({ error: 'Link perubahan sudah tidak aktif. Buat link baru dari detail peserta.' }, 410);
+    }
+    const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(reqRow.grup_id).first<any>();
+    if (!grup) return c.json({ error: 'Grup terkait tidak ditemukan' }, 404);
+    const itemsRes = await db
+      .prepare(`SELECT * FROM perubahan_items WHERE request_id = ? ORDER BY created_at ASC`)
+      .bind(requestId)
+      .all<any>();
+    const wa = await buildPerubahanWa(db, c.env.PESERTA_BASE_URL, reqRow, grup, itemsRes.results || [], jenis);
+    return c.json({ success: true, jenis, ...wa });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal membuat link WA perubahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * PATCH /api/admin/perubahan-requests/:requestId/konfirmasi
+ * Verifikasi perubahan: data utama, QR, sewa/paket, total grup, dan kas
+ * baru diterapkan setelah admin menyetujui. Selisih negatif menjadi
+ * kewajiban refund/saldo kredit menunggu keputusan admin.
+ */
+adminRoutes.patch('/perubahan-requests/:requestId/konfirmasi', requirePermission('peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const requestId = c.req.param('requestId');
+  const user = c.get('user');
+  const confirmedBy = user?.nama || user?.username || 'Panitia';
+  const body = await c.req.json().catch(() => ({}));
+
+  try {
+    const reqRow = await db.prepare(`SELECT * FROM perubahan_requests WHERE id = ?`).bind(requestId).first<any>();
+    if (!reqRow) return c.json({ error: 'Permintaan perubahan tidak ditemukan' }, 404);
+    if (reqRow.status === 'lunas') return c.json({ error: 'Pengajuan perubahan sudah disetujui/LUNAS.' }, 409);
+    if (reqRow.status !== 'menunggu_verifikasi') {
+      return c.json({ error: 'Permintaan belum dikirim peserta atau tidak menunggu verifikasi.' }, 409);
+    }
+
+    const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(reqRow.grup_id).first<any>();
+    if (!grup) return c.json({ error: 'Grup terkait tidak ditemukan' }, 404);
+    if (grup.status !== 'lunas') return c.json({ error: 'Pendaftaran utama tidak lagi berstatus LUNAS.' }, 409);
+
+    const itemsRes = await db
+      .prepare(`SELECT * FROM perubahan_items WHERE request_id = ? ORDER BY created_at ASC`)
+      .bind(requestId)
+      .all<any>();
+    const items = itemsRes.results || [];
+    const jenisPerubahan = (reqRow.jenis || 'tambah_peserta') as JenisPerubahan;
+    const jenisLabel = LABEL_JENIS_PERUBAHAN[jenisPerubahan] || 'Perubahan Pendaftaran';
+    const snapshotBefore = parseJsonSafe<any>(reqRow.snapshot_before, null);
+    const snapshotAfter = parseJsonSafe<any>(reqRow.snapshot_after, null);
+    if (jenisPerubahan === 'tambah_peserta' && items.length === 0) {
+      return c.json({ error: 'Data peserta tambahan kosong.' }, 400);
+    }
+    if (jenisPerubahan !== 'tambah_peserta' && !snapshotAfter) {
+      return c.json({ error: 'Snapshot pengajuan perubahan tidak ditemukan.' }, 400);
+    }
+
+    const total = Number(reqRow.total || 0);
+    const deltaTotal = Number(reqRow.delta_total ?? total);
+    const nominalInput =
+      body.nominal_dibayar !== undefined && body.nominal_dibayar !== null && body.nominal_dibayar !== ''
+        ? parseInt(body.nominal_dibayar, 10)
+        : total;
+    if (!Number.isFinite(nominalInput) || nominalInput < 0 || (total > 0 && nominalInput <= 0) || (total === 0 && nominalInput !== 0)) {
+      return c.json({ error: 'Nominal yang dibayarkan tidak valid.' }, 400);
+    }
+
+    let dompetId = typeof body.dompet_id === 'string' && body.dompet_id.trim() ? body.dompet_id.trim() : null;
+    let dompet: any = null;
+    let posTujuan: any = null;
+    let posKelebihan: any = null;
+    if (nominalInput > 0) {
+      if (!dompetId) {
+        const def = await db
+          .prepare(`SELECT id FROM dompet WHERE aktif = 1 ORDER BY CASE WHEN id = 'dmp_bca_syariah' THEN 0 ELSE 1 END, urutan ASC LIMIT 1`)
+          .first<{ id: string }>();
+        dompetId = def?.id || 'dmp_bca_syariah';
+      }
+      dompet = await db.prepare(`SELECT id, nama FROM dompet WHERE id = ?`).bind(dompetId).first<any>();
+      if (!dompet) return c.json({ error: 'Dompet kas tujuan tidak ditemukan.' }, 400);
+      posTujuan = await db.prepare(`SELECT id, nama FROM kas_pos WHERE id = 'pos_pendaftaran'`).first<any>();
+      posKelebihan = await db.prepare(`SELECT id FROM kas_pos WHERE id = 'pos_kelebihan_bayar'`).first<any>();
+      if (!posTujuan?.id || !posKelebihan?.id) return c.json({ error: 'Pos pemasukan kas tidak ditemukan.' }, 500);
+    }
+
+    // Validasi ulang kondisi terkini sebelum klaim: stok, anggota, dan snapshot sewa.
+    if (jenisPerubahan !== 'tambah_peserta') {
+      const katalog = await getKatalogSewa(db);
+      const finalSewa = Array.isArray(snapshotAfter?.sewa) ? snapshotAfter.sewa : [];
+      const stokError = await validasiStokSewa(db, grup.id, finalSewa, katalog);
+      if (stokError) return c.json({ error: stokError }, 409);
+
+      const currentSewa = await getSewaLunasGrup(db, grup.id);
+      const currentMap = new Map(currentSewa.map((item: any) => [item.addon_id, Number(item.qty || 0)]));
+      const beforeMap = new Map((snapshotBefore?.sewa || []).map((item: any) => [item.addon_id, Number(item.qty || 0)]));
+      const adjustmentIds = new Set((snapshotAfter?.penyesuaian_sewa || []).map((item: any) => item.addon_id));
+      for (const addonId of adjustmentIds) {
+        if ((currentMap.get(addonId) || 0) !== (beforeMap.get(addonId) || 0)) {
+          return c.json(
+            { error: 'Data barang sewa/paket sudah berubah sejak peserta mengajukan. Tolak pengajuan ini dan buat link perubahan baru agar snapshot terbaru.' },
+            409
+          );
+        }
+      }
+    }
+    if (jenisPerubahan === 'edit_peserta_paket') {
+      const anggotaNowRes = await db.prepare(`SELECT id, nama FROM anggota WHERE grup_id = ?`).bind(grup.id).all<any>();
+      const anggotaNow = new Map((anggotaNowRes.results || []).map((a: any) => [a.id, a]));
+      for (const id of snapshotAfter?.hapus_anggota_ids || []) {
+        if (!anggotaNow.has(id)) return c.json({ error: 'Ada peserta yang akan dikurangi sudah tidak ada. Buat link perubahan baru.' }, 409);
+      }
+      for (const change of snapshotAfter?.perubahan_nama || []) {
+        const current = anggotaNow.get(change.anggota_id);
+        if (!current || current.nama !== change.nama_lama) {
+          return c.json({ error: 'Nama peserta sudah berubah sejak pengajuan. Buat link perubahan baru.' }, 409);
+        }
+      }
+      const anggotaDetailRes = await db
+        .prepare(`SELECT id, nama, peran, jenis_kelamin, usia, makan_dicover FROM anggota WHERE grup_id = ?`)
+        .bind(grup.id)
+        .all<any>();
+      const anggotaDetail = new Map((anggotaDetailRes.results || []).map((a: any) => [a.id, a]));
+      for (const change of snapshotAfter?.perubahan_anggota || []) {
+        const current = anggotaDetail.get(change.anggota_id);
+        const sebelum = change.sebelum || {};
+        if (
+          !current ||
+          current.nama !== sebelum.nama ||
+          current.peran !== sebelum.peran ||
+          current.jenis_kelamin !== sebelum.jenis_kelamin ||
+          Number(current.usia || 0) !== Number(sebelum.usia || 0) ||
+          Boolean(current.makan_dicover) !== Boolean(sebelum.makan_dicover)
+        ) {
+          return c.json({ error: 'Data peserta sudah berubah sejak pengajuan. Buat link perubahan baru.' }, 409);
+        }
+      }
+    }
+
+    const selisih = nominalInput - total;
+    const nominalPokok = selisih > 0 ? total : nominalInput;
+    const nominalKelebihan = selisih > 0 ? selisih : 0;
+    const tanggal = new Date().toISOString().slice(0, 10);
+    const confirmedAt = new Date().toISOString();
+
+    // Klaim status lebih dulu agar klik ganda / request bersamaan tidak menggandakan anggota.
+    const claim = await db
+      .prepare(
+        `UPDATE perubahan_requests
+         SET status = 'lunas', nominal_dibayar = ?, selisih_bayar = ?, alasan_tolak = NULL,
+             confirmed_at = ?, confirmed_by = ?
+         WHERE id = ? AND status = 'menunggu_verifikasi'`
+      )
+      .bind(nominalInput, selisih, confirmedAt, confirmedBy, requestId)
+      .run();
+    if (!claim.meta?.changes) {
+      return c.json({ error: 'Permintaan sudah diproses admin lain.' }, 409);
+    }
+
+    try {
+      const anggotaRes = await db
+        .prepare(`SELECT id, nomor_peserta FROM anggota WHERE grup_id = ? ORDER BY created_at ASC`)
+        .bind(grup.id)
+        .all<any>();
+      const existingAnggota = anggotaRes.results || [];
+
+      let urutGrup: number | null = null;
+      const nomorGrupMatch = String(grup.nomor_grup || '').match(/^[KN]-(\d+)$/i);
+      if (nomorGrupMatch) urutGrup = parseInt(nomorGrupMatch[1], 10);
+      if (!urutGrup) {
+        for (const a of existingAnggota) {
+          const m = String(a.nomor_peserta || '').match(/^[KN]-(\d+)-(\d+)$/i);
+          if (m) {
+            urutGrup = parseInt(m[1], 10);
+            break;
+          }
+        }
+      }
+      if (!urutGrup) urutGrup = await ambilNomorUrutGrup(db, grup.tipe);
+
+      let maxUrutAnggota = existingAnggota.length;
+      for (const a of existingAnggota) {
+        const m = String(a.nomor_peserta || '').match(/^[KN]-\d+-(\d+)$/i);
+        if (m) maxUrutAnggota = Math.max(maxUrutAnggota, parseInt(m[1], 10));
+      }
+
+      const statements: D1PreparedStatement[] = [];
+      const oldNominal = grup.nominal_dibayar === null || grup.nominal_dibayar === undefined
+        ? Number(grup.grand_total || 0)
+        : Number(grup.nominal_dibayar || 0);
+      const newNominal = oldNominal + nominalInput;
+      let newJumlahAnggota = existingAnggota.length;
+      let newBiayaWajib = Number(grup.biaya_wajib || 0);
+      let newBiayaAddon = Number(grup.biaya_addon || 0);
+
+      const tambahPenyesuaianSewa = (adjustments: any[]) => {
+        for (const adj of adjustments || []) {
+          statements.push(
+            db
+              .prepare(
+                `INSERT INTO pendaftaran_addons (
+                  id, grup_id, addon_id, nama_item, qty, harga_satuan, subtotal,
+                  sumber, perubahan_request_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'perubahan_link', ?, ?)`
+              )
+              .bind(
+                'pa_' + nanoid(12),
+                grup.id,
+                adj.addon_id,
+                `Penyesuaian perubahan: ${adj.nama_item}`,
+                adj.qty,
+                adj.harga_satuan,
+                adj.subtotal,
+                requestId,
+                confirmedAt
+              )
+          );
+        }
+      };
+
+      if (jenisPerubahan === 'tambah_peserta') {
+      items.forEach((item: any, idx: number) => {
+        const anggotaId = item.anggota_id || 'mbr_' + nanoid(10);
+        const nomorPeserta = formatNomorPeserta(grup.tipe, urutGrup!, maxUrutAnggota + idx + 1);
+        const qrToken = 'qr_' + nanoid(12);
+        statements.push(
+          db
+            .prepare(
+              `INSERT INTO anggota (
+                id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos,
+                catatan_medis, provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url,
+                sumber, sumber_perubahan_id, sumber_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'tambahan_link', ?, ?)`
+            )
+            .bind(
+              anggotaId,
+              grup.id,
+              nomorPeserta,
+              item.nama,
+              item.jenis_kelamin,
+              item.peran,
+              item.usia,
+              item.ukuran_kaos,
+              item.catatan_medis,
+              item.provinsi,
+              item.kota,
+              item.is_gratis,
+              item.makan_dicover,
+              qrToken,
+              `/api/peserta/qr/${qrToken}`,
+              requestId,
+              confirmedAt
+            ),
+          db.prepare(`UPDATE perubahan_items SET anggota_id = ? WHERE id = ?`).bind(anggotaId, item.id)
+        );
+      });
+
+      newJumlahAnggota = existingAnggota.length + items.length;
+      newBiayaWajib += deltaTotal;
+      } else if (jenisPerubahan === 'ubah_sewa') {
+        tambahPenyesuaianSewa(snapshotAfter?.penyesuaian_sewa || []);
+        newBiayaAddon += deltaTotal;
+      } else {
+        const perubahanAnggota = snapshotAfter?.perubahan_anggota || [];
+        if (perubahanAnggota.length > 0) {
+          for (const change of perubahanAnggota) {
+            const sesudah = change.sesudah || {};
+            statements.push(
+              db
+                .prepare(
+                  `UPDATE anggota
+                   SET nama = ?, peran = ?, jenis_kelamin = ?, usia = ?, makan_dicover = ?,
+                       is_gratis = ?, diubah_via_link_at = ?, diubah_perubahan_id = ?
+                   WHERE id = ? AND grup_id = ?`
+                )
+                .bind(
+                  sesudah.nama,
+                  sesudah.peran,
+                  sesudah.jenis_kelamin,
+                  Number(sesudah.usia || 0),
+                  sesudah.makan_dicover ? 1 : 0,
+                  Number(sesudah.is_gratis || 0),
+                  confirmedAt,
+                  requestId,
+                  change.anggota_id,
+                  grup.id
+                )
+            );
+          }
+        } else {
+          for (const change of snapshotAfter?.perubahan_nama || []) {
+            statements.push(
+              db.prepare(`UPDATE anggota SET nama = ?, diubah_via_link_at = ?, diubah_perubahan_id = ? WHERE id = ? AND grup_id = ?`).bind(change.nama_baru, confirmedAt, requestId, change.anggota_id, grup.id)
+            );
+          }
+        }
+        for (const anggotaId of snapshotAfter?.hapus_anggota_ids || []) {
+          statements.push(
+            db.prepare(`DELETE FROM scan_log WHERE anggota_id = ?`).bind(anggotaId),
+            db.prepare(`DELETE FROM anggota WHERE id = ? AND grup_id = ?`).bind(anggotaId, grup.id)
+          );
+        }
+        // Peserta baru dalam pengajuan campuran tambah/edit peserta.
+        items.forEach((item: any, idx: number) => {
+          const anggotaId = item.anggota_id || 'mbr_' + nanoid(10);
+          const nomorPeserta = formatNomorPeserta(grup.tipe, urutGrup!, maxUrutAnggota + idx + 1);
+          const qrToken = 'qr_' + nanoid(12);
+          statements.push(
+            db
+              .prepare(
+                `INSERT INTO anggota (
+                  id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos,
+                  catatan_medis, provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url,
+                  sumber, sumber_perubahan_id, sumber_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'tambahan_link', ?, ?)`
+              )
+              .bind(
+                anggotaId,
+                grup.id,
+                nomorPeserta,
+                item.nama,
+                item.jenis_kelamin,
+                item.peran,
+                item.usia,
+                item.ukuran_kaos,
+                item.catatan_medis,
+                item.provinsi,
+                item.kota,
+                item.is_gratis,
+                item.makan_dicover,
+                qrToken,
+                `/api/peserta/qr/${qrToken}`,
+                requestId,
+                confirmedAt
+              ),
+            db.prepare(`UPDATE perubahan_items SET anggota_id = ? WHERE id = ?`).bind(anggotaId, item.id)
+          );
+        });
+        tambahPenyesuaianSewa(snapshotAfter?.penyesuaian_sewa || []);
+        newJumlahAnggota =
+          existingAnggota.length - (snapshotAfter?.hapus_anggota_ids || []).length + items.length;
+        newBiayaWajib += Number(snapshotAfter?.delta_peserta || 0);
+        newBiayaAddon += Number(snapshotAfter?.delta_sewa || 0);
+      }
+
+      const newGrandTotal = Number(grup.grand_total || 0) + deltaTotal;
+      statements.push(
+        db
+          .prepare(
+            `UPDATE pendaftaran_grup
+             SET jumlah_anggota = ?, biaya_wajib = ?, biaya_addon = ?, grand_total = ?,
+                 nominal_dibayar = ?, selisih_bayar = ?,
+                 nomor_grup = COALESCE(nomor_grup, ?)
+             WHERE id = ?`
+          )
+          .bind(
+            newJumlahAnggota,
+            newBiayaWajib,
+            newBiayaAddon,
+            newGrandTotal,
+            newNominal,
+            newNominal - newGrandTotal,
+            `${grup.tipe === 'keluarga' ? 'K' : 'N'}-${String(urutGrup).padStart(3, '0')}`,
+            grup.id
+          )
+      );
+
+      if (nominalInput > 0) {
+        const existingKas = await db
+          .prepare(
+            `SELECT id FROM kas_transaksi
+             WHERE perubahan_request_id = ? AND reversal_of IS NULL
+               AND id NOT IN (SELECT reversal_of FROM kas_transaksi WHERE reversal_of IS NOT NULL)
+             LIMIT 1`
+          )
+          .bind(requestId)
+          .first();
+        if (!existingKas) {
+          const label = grup.pic_nama || grup.nomor_grup || grup.id;
+          if (nominalPokok > 0) {
+            statements.push(
+              db
+                .prepare(
+                  `INSERT INTO kas_transaksi (
+                    id, tipe, pos_id, dompet_id, nominal, keterangan, grup_id,
+                    perubahan_request_id, tanggal, created_by
+                  ) VALUES (?, 'pemasukan', ?, ?, ?, ?, ?, ?, ?, ?)`
+                )
+                .bind(
+                  'kas_' + nanoid(10),
+                  posTujuan.id,
+                  dompetId,
+                  nominalPokok,
+                  `${jenisLabel} ${grup.nomor_grup || ''} - ${label}`.trim(),
+                  grup.id,
+                  requestId,
+                  tanggal,
+                  confirmedBy
+                )
+            );
+          }
+          if (nominalKelebihan > 0) {
+            statements.push(
+              db
+                .prepare(
+                  `INSERT INTO kas_transaksi (
+                    id, tipe, pos_id, dompet_id, nominal, keterangan, grup_id,
+                    perubahan_request_id, tanggal, created_by
+                  ) VALUES (?, 'pemasukan', ?, ?, ?, ?, ?, ?, ?, ?)`
+                )
+                .bind(
+                  'kas_' + nanoid(10),
+                  posKelebihan.id,
+                  dompetId,
+                  nominalKelebihan,
+                  `Kelebihan bayar ${jenisLabel.toLowerCase()} ${grup.nomor_grup || ''} - ${label}`.trim(),
+                  grup.id,
+                  requestId,
+                  tanggal,
+                  confirmedBy
+                )
+            );
+          }
+        }
+      }
+
+      await db.batch(statements);
+    } catch (applyErr) {
+      await db
+        .prepare(
+          `UPDATE perubahan_requests
+           SET status = 'menunggu_verifikasi', nominal_dibayar = NULL, selisih_bayar = 0,
+               confirmed_at = NULL, confirmed_by = NULL
+           WHERE id = ? AND status = 'lunas' AND confirmed_at = ?`
+        )
+        .bind(requestId, confirmedAt)
+        .run()
+        .catch(() => undefined);
+      throw applyErr;
+    }
+
+    const updatedReq = await db.prepare(`SELECT * FROM perubahan_requests WHERE id = ?`).bind(requestId).first<any>();
+    const wa = await buildPerubahanWa(db, c.env.PESERTA_BASE_URL, updatedReq, grup, items, 'lunas');
+    return c.json({
+      success: true,
+      message: `${jenisLabel} disetujui dan diterapkan. ${Number(reqRow.refund_nominal || 0) > 0 ? 'Selisih dicatat sebagai kewajiban refund/saldo kredit menunggu keputusan admin.' : 'Kas dicatat bila ada pembayaran.'}`,
+      wa_url: wa.wa_url,
+      nominal_dibayar: nominalInput,
+      selisih_bayar: selisih,
+      dompet: dompet?.nama || null,
+      pos: posTujuan?.nama || null,
+    });
+  } catch (err: any) {
+    console.error('Error konfirmasi perubahan:', err);
+    return c.json({ error: 'Gagal mengonfirmasi perubahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * PATCH /api/admin/perubahan-requests/:requestId/refund
+ * Multipart: metode (transfer|tunai|saldo_kredit), nominal, dompet_id,
+ * catatan, bukti (opsional). Hanya untuk perubahan disetujui yang selisihnya
+ * menguntungkan peserta dan masih menunggu keputusan admin.
+ */
+adminRoutes.patch('/perubahan-requests/:requestId/refund', requirePermission('peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const requestId = c.req.param('requestId');
+  const user = c.get('user');
+  const processedBy = user?.nama || user?.username || 'Panitia';
+  const body = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+  const metode = String(body['metode'] || 'transfer');
+  const catatan = typeof body['catatan'] === 'string' && body['catatan'].trim() ? body['catatan'].trim() : null;
+
+  try {
+    const reqRow = await db.prepare(`SELECT * FROM perubahan_requests WHERE id = ?`).bind(requestId).first<any>();
+    if (!reqRow) return c.json({ error: 'Pengajuan perubahan tidak ditemukan' }, 404);
+    if (reqRow.status !== 'lunas' || reqRow.refund_status !== 'menunggu_keputusan_admin') {
+      return c.json({ error: 'Refund/saldo kredit tidak menunggu keputusan admin untuk pengajuan ini.' }, 409);
+    }
+    if (!['transfer', 'tunai', 'saldo_kredit'].includes(metode)) {
+      return c.json({ error: 'Metode refund harus transfer, tunai, atau saldo_kredit.' }, 400);
+    }
+
+    const kewajiban = Number(reqRow.refund_nominal || 0);
+    const nominalRaw = body['nominal'];
+    const nominal = nominalRaw === undefined || nominalRaw === null || nominalRaw === ''
+      ? kewajiban
+      : parseInt(String(nominalRaw), 10);
+    if (!Number.isFinite(nominal) || nominal <= 0 || nominal > kewajiban) {
+      return c.json({ error: `Nominal refund harus 1 sampai ${kewajiban}.` }, 400);
+    }
+
+    const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(reqRow.grup_id).first<any>();
+    if (!grup) return c.json({ error: 'Grup terkait tidak ditemukan' }, 404);
+
+    let dompetId = typeof body['dompet_id'] === 'string' && body['dompet_id'].trim() ? body['dompet_id'].trim() : null;
+    let dompet: any = null;
+    let posPengeluaran: any = null;
+    if (metode !== 'saldo_kredit') {
+      if (!dompetId) {
+        const def = await db
+          .prepare(`SELECT id FROM dompet WHERE aktif = 1 ORDER BY CASE WHEN id = 'dmp_bca_syariah' THEN 0 ELSE 1 END, urutan ASC LIMIT 1`)
+          .first<{ id: string }>();
+        dompetId = def?.id || 'dmp_bca_syariah';
+      }
+      dompet = await db.prepare(`SELECT id, nama FROM dompet WHERE id = ?`).bind(dompetId).first<any>();
+      if (!dompet) return c.json({ error: 'Dompet kas sumber refund tidak ditemukan.' }, 400);
+      posPengeluaran = await db
+        .prepare(`SELECT id, nama FROM kas_pos WHERE tipe = 'pengeluaran' AND aktif = 1 ORDER BY CASE WHEN id = 'pos_lain_lain' THEN 0 ELSE 1 END, urutan ASC LIMIT 1`)
+        .first<any>();
+      if (!posPengeluaran) return c.json({ error: 'Pos pengeluaran kas tidak ditemukan.' }, 500);
+    }
+
+    let refundBuktiUrl: string | null = null;
+    const bukti = body['bukti'];
+    if (bukti && typeof bukti !== 'string') {
+      const file = bukti as File;
+      const allowedTypes = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp'];
+      if (!allowedTypes.includes(file.type)) return c.json({ error: 'Format bukti refund harus JPG, PNG, atau WEBP.' }, 400);
+      if (file.size > 5 * 1024 * 1024) return c.json({ error: 'Ukuran file bukti refund maksimal 5MB.' }, 400);
+      let ext = 'jpg';
+      if (file.type === 'image/png') ext = 'png';
+      else if (file.type === 'image/webp') ext = 'webp';
+      const storageKey = `bukti-refund-perubahan/${reqRow.id}.${ext}`;
+      await new StorageService(c.env.STORAGE).upload(storageKey, await file.arrayBuffer(), file.type);
+      refundBuktiUrl = `/api/peserta/screenshot/${encodeURIComponent(storageKey)}`;
+    }
+
+    const processedAt = new Date().toISOString();
+    const refundStatusBaru = metode === 'saldo_kredit' ? 'saldo_kredit' : 'selesai';
+    const claim = await db
+      .prepare(
+        `UPDATE perubahan_requests
+         SET refund_status = ?, refund_metode = ?, refund_catatan = ?, refund_bukti_url = ?,
+             refund_processed_at = ?, refund_processed_by = ?
+         WHERE id = ? AND status = 'lunas' AND refund_status = 'menunggu_keputusan_admin'`
+      )
+      .bind(refundStatusBaru, metode, catatan, refundBuktiUrl, processedAt, processedBy, requestId)
+      .run();
+    if (!claim.meta?.changes) return c.json({ error: 'Refund sudah diproses admin lain.' }, 409);
+
+    try {
+      const statements: D1PreparedStatement[] = [];
+      if (metode !== 'saldo_kredit') {
+        const jenisLabel = LABEL_JENIS_PERUBAHAN[(reqRow.jenis || 'tambah_peserta') as JenisPerubahan] || 'Perubahan';
+        statements.push(
+          db
+            .prepare(
+              `INSERT INTO kas_transaksi (
+                id, tipe, pos_id, dompet_id, nominal, keterangan, grup_id,
+                perubahan_request_id, tanggal, created_by
+              ) VALUES (?, 'pengeluaran', ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              'kas_' + nanoid(10),
+              posPengeluaran.id,
+              dompetId,
+              nominal,
+              `Refund ${jenisLabel} ${grup.nomor_grup || ''} - ${grup.pic_nama || grup.id}`.trim(),
+              grup.id,
+              requestId,
+              processedAt.slice(0, 10),
+              processedBy
+            )
+        );
+
+        const oldNominal = grup.nominal_dibayar === null || grup.nominal_dibayar === undefined
+          ? Number(grup.grand_total || 0)
+          : Number(grup.nominal_dibayar || 0);
+        const newNominal = oldNominal - nominal;
+        statements.push(
+          db
+            .prepare(`UPDATE pendaftaran_grup SET nominal_dibayar = ?, selisih_bayar = ? WHERE id = ?`)
+            .bind(newNominal, newNominal - Number(grup.grand_total || 0), grup.id)
+        );
+      }
+      if (statements.length) await db.batch(statements);
+    } catch (applyErr) {
+      await db
+        .prepare(
+          `UPDATE perubahan_requests
+           SET refund_status = 'menunggu_keputusan_admin', refund_metode = NULL, refund_catatan = NULL,
+               refund_bukti_url = NULL, refund_processed_at = NULL, refund_processed_by = NULL
+           WHERE id = ? AND refund_processed_at = ?`
+        )
+        .bind(requestId, processedAt)
+        .run()
+        .catch(() => undefined);
+      throw applyErr;
+    }
+
+    return c.json({
+      success: true,
+      message: metode === 'saldo_kredit'
+        ? 'Selisih dicatat sebagai saldo kredit peserta.'
+        : 'Refund dicatat sebagai pengeluaran kas dan bukti masuk chat bukti transfer.',
+      refund_status: refundStatusBaru,
+      nominal,
+      dompet: dompet?.nama || null,
+      pos: posPengeluaran?.nama || null,
+    });
+  } catch (err: any) {
+    console.error('Error proses refund perubahan:', err);
+    return c.json({ error: 'Gagal memproses refund/saldo kredit: ' + err.message }, 500);
+  }
+});
+
+/**
+ * PATCH /api/admin/perubahan-requests/:requestId/tolak
+ */
+adminRoutes.patch('/perubahan-requests/:requestId/tolak', requirePermission('peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const requestId = c.req.param('requestId');
+  const user = c.get('user');
+  const confirmedBy = user?.nama || user?.username || 'Panitia';
+  const body = await c.req.json().catch(() => ({}));
+  const alasan =
+    typeof body.alasan_tolak === 'string' && body.alasan_tolak.trim()
+      ? body.alasan_tolak.trim()
+      : 'Bukti pembayaran tidak valid atau nominal tidak sesuai.';
+  try {
+    // Penolakan membatalkan calon refund: refund_status kembali terminal
+    // 'tidak_ada' (satu-satunya nilai terminal yang diizinkan CHECK),
+    // refund_nominal dipertahankan sebagai riwayat nominal pengajuan.
+    const result = await db
+      .prepare(
+        `UPDATE perubahan_requests
+         SET status = 'ditolak', alasan_tolak = ?, refund_status = 'tidak_ada',
+             confirmed_at = ?, confirmed_by = ?
+         WHERE id = ? AND status = 'menunggu_verifikasi'`
+      )
+      .bind(alasan, new Date().toISOString(), confirmedBy, requestId)
+      .run();
+    if (!result.meta?.changes) {
+      return c.json({ error: 'Permintaan tidak ditemukan atau tidak menunggu verifikasi.' }, 409);
+    }
+    return c.json({ success: true, message: 'Pengajuan perubahan ditolak. Bila penolakan karena bukti, peserta dapat unggah ulang bukti selama link belum kedaluwarsa; bila isi perubahan tidak disetujui, buat link baru untuk pengajuan revisi.' });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal menolak perubahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * DELETE /api/admin/perubahan-requests/:requestId
+ * Hapus permintaan yang belum lunas.
+ */
+adminRoutes.delete('/perubahan-requests/:requestId', requirePermission('peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+
+  const requestId = c.req.param('requestId');
+  try {
+    const reqRow = await db.prepare(`SELECT * FROM perubahan_requests WHERE id = ?`).bind(requestId).first<any>();
+    if (!reqRow) return c.json({ error: 'Permintaan perubahan tidak ditemukan' }, 404);
+    if (reqRow.status === 'lunas') {
+      return c.json({ error: 'Pengajuan perubahan yang sudah disetujui/LUNAS tidak dapat dihapus.' }, 400);
+    }
+    for (const buktiUrl of [reqRow.bukti_url, reqRow.refund_bukti_url]) {
+      if (!buktiUrl) continue;
+      const match = String(buktiUrl).match(/\/api\/peserta\/screenshot\/(.+)$/);
+      if (match) await new StorageService(c.env.STORAGE).delete(decodeURIComponent(match[1])).catch(() => undefined);
+    }
+    await db.batch([
+      db.prepare(`DELETE FROM perubahan_items WHERE request_id = ?`).bind(requestId),
+      db.prepare(`DELETE FROM perubahan_requests WHERE id = ?`).bind(requestId),
+    ]);
+    return c.json({ success: true, message: 'Pengajuan perubahan berhasil dihapus.' });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal menghapus perubahan: ' + err.message }, 500);
+  }
+});
+

@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS anggota (
     nomor_peserta TEXT,
     nama TEXT NOT NULL,
     jenis_kelamin TEXT NOT NULL CHECK(jenis_kelamin IN ('Ikhwan', 'Akhwat')),
-    peran TEXT NOT NULL DEFAULT 'Peserta' CHECK(peran IN ('Ayah', 'Ibu', 'Anak', 'Kakek', 'Nenek', 'Paman', 'Bibi', 'Saudara Kandung', 'Sepupu', 'Peserta', 'Ketua Rombongan')),
+    peran TEXT NOT NULL DEFAULT 'Peserta' CHECK(peran IN ('Ayah', 'Ibu', 'Suami', 'Istri', 'Anak', 'Kakek', 'Nenek', 'Paman', 'Bibi', 'Saudara Kandung', 'Sepupu', 'Peserta', 'Ketua Rombongan')),
     usia INTEGER,
     ukuran_kaos TEXT,
     catatan_medis TEXT,
@@ -94,6 +94,11 @@ CREATE TABLE IF NOT EXISTS anggota (
     status_hadir TEXT NOT NULL DEFAULT 'belum' CHECK(status_hadir IN ('belum', 'hadir')),
     attended_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    sumber TEXT NOT NULL DEFAULT 'pendaftaran_awal' CHECK(sumber IN ('pendaftaran_awal', 'tambahan_link')),
+    sumber_perubahan_id TEXT,
+    sumber_at DATETIME,
+    diubah_via_link_at DATETIME,
+    diubah_perubahan_id TEXT,
     FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE
 );
 
@@ -106,6 +111,8 @@ CREATE TABLE IF NOT EXISTS addon_items (
     stok INTEGER NOT NULL DEFAULT -1,
     aktif INTEGER NOT NULL DEFAULT 1,
     urutan INTEGER NOT NULL DEFAULT 0,
+    kategori TEXT NOT NULL DEFAULT 'satuan',
+    fasilitas TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -118,6 +125,9 @@ CREATE TABLE IF NOT EXISTS pendaftaran_addons (
     qty INTEGER NOT NULL DEFAULT 1,
     harga_satuan INTEGER NOT NULL DEFAULT 0,
     subtotal INTEGER NOT NULL DEFAULT 0,
+    sumber TEXT NOT NULL DEFAULT 'pendaftaran_awal' CHECK(sumber IN ('pendaftaran_awal', 'perubahan_link')),
+    perubahan_request_id TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE,
     FOREIGN KEY (addon_id) REFERENCES addon_items(id)
 );
@@ -161,6 +171,7 @@ CREATE TABLE IF NOT EXISTS kas_transaksi (
     keterangan TEXT,
     grup_id TEXT,
     addon_order_id TEXT,
+    perubahan_request_id TEXT,
     nota_url TEXT,
     reversal_of TEXT,
     dibatalkan INTEGER NOT NULL DEFAULT 0,
@@ -221,6 +232,59 @@ CREATE TABLE IF NOT EXISTS addon_order_items (
     FOREIGN KEY (addon_id) REFERENCES addon_items(id)
 );
 
+-- 13. Permintaan Perubahan Pendaftaran (tambah peserta / ubah sewa / edit peserta-paket) (link admin, kedaluwarsa 12 jam)
+CREATE TABLE IF NOT EXISTS perubahan_requests (
+    id TEXT PRIMARY KEY,
+    grup_id TEXT NOT NULL,
+    request_token TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'menunggu_pengisian' CHECK(status IN ('menunggu_pengisian', 'menunggu_verifikasi', 'lunas', 'ditolak', 'kedaluwarsa', 'dibatalkan')),
+    jenis TEXT NOT NULL DEFAULT 'tambah_peserta' CHECK(jenis IN ('tambah_peserta', 'ubah_sewa', 'edit_peserta_paket')),
+    snapshot_before TEXT,
+    snapshot_after TEXT,
+    delta_total INTEGER NOT NULL DEFAULT 0,
+    refund_status TEXT NOT NULL DEFAULT 'tidak_ada' CHECK(refund_status IN ('tidak_ada', 'menunggu_keputusan_admin', 'selesai', 'saldo_kredit')),
+    refund_nominal INTEGER NOT NULL DEFAULT 0,
+    refund_metode TEXT,
+    refund_catatan TEXT,
+    refund_bukti_url TEXT,
+    refund_processed_at DATETIME,
+    refund_processed_by TEXT,
+    submitted_by TEXT,
+    total INTEGER NOT NULL DEFAULT 0,
+    bukti_url TEXT,
+    nominal_dibayar INTEGER,
+    selisih_bayar INTEGER NOT NULL DEFAULT 0,
+    alasan_tolak TEXT,
+    catatan TEXT,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME NOT NULL,
+    submitted_at DATETIME,
+    paid_at DATETIME,
+    confirmed_at DATETIME,
+    confirmed_by TEXT,
+    FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS perubahan_items (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    anggota_id TEXT UNIQUE,
+    nama TEXT NOT NULL,
+    jenis_kelamin TEXT NOT NULL CHECK(jenis_kelamin IN ('Ikhwan', 'Akhwat')),
+    peran TEXT NOT NULL DEFAULT 'Peserta',
+    usia INTEGER NOT NULL,
+    ukuran_kaos TEXT,
+    catatan_medis TEXT,
+    provinsi TEXT,
+    kota TEXT,
+    is_gratis INTEGER NOT NULL DEFAULT 0,
+    makan_dicover INTEGER NOT NULL DEFAULT 0,
+    biaya INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (request_id) REFERENCES perubahan_requests(id) ON DELETE CASCADE
+);
+
 -- ============================================================
 -- INDEKS
 -- ============================================================
@@ -234,6 +298,7 @@ CREATE INDEX IF NOT EXISTS idx_anggota_grup_id ON anggota(grup_id);
 CREATE INDEX IF NOT EXISTS idx_anggota_qr_token ON anggota(qr_token);
 CREATE INDEX IF NOT EXISTS idx_addon_items_aktif ON addon_items(aktif);
 CREATE INDEX IF NOT EXISTS idx_pendaftaran_addons_grup ON pendaftaran_addons(grup_id);
+CREATE INDEX IF NOT EXISTS idx_pendaftaran_addons_perubahan ON pendaftaran_addons(perubahan_request_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_anggota_nomor_peserta ON anggota(nomor_peserta);
 CREATE INDEX IF NOT EXISTS idx_kas_transaksi_dompet ON kas_transaksi(dompet_id);
 CREATE INDEX IF NOT EXISTS idx_kas_transaksi_pos ON kas_transaksi(pos_id);
@@ -245,3 +310,9 @@ CREATE INDEX IF NOT EXISTS idx_addon_orders_grup ON addon_orders(grup_id);
 CREATE INDEX IF NOT EXISTS idx_addon_orders_token ON addon_orders(order_token);
 CREATE INDEX IF NOT EXISTS idx_addon_orders_status ON addon_orders(status);
 CREATE INDEX IF NOT EXISTS idx_addon_order_items_order ON addon_order_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_kas_transaksi_perubahan ON kas_transaksi(perubahan_request_id);
+CREATE INDEX IF NOT EXISTS idx_perubahan_requests_grup ON perubahan_requests(grup_id);
+CREATE INDEX IF NOT EXISTS idx_perubahan_requests_token ON perubahan_requests(request_token);
+CREATE INDEX IF NOT EXISTS idx_perubahan_requests_status ON perubahan_requests(status);
+CREATE INDEX IF NOT EXISTS idx_perubahan_requests_expires ON perubahan_requests(expires_at);
+CREATE INDEX IF NOT EXISTS idx_perubahan_items_request ON perubahan_items(request_id);

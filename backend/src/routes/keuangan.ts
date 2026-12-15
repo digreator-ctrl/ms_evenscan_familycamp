@@ -33,17 +33,20 @@ const ACTIVE_ROW = (alias = 't') =>
  * - Pemasukan manual oleh bendahara/admin (grup_id IS NULL) selalu dihitung
  * - Pemasukan pendaftaran grup hanya dihitung jika status grup = 'lunas'
  * - Pemasukan tambahan sewa (addon_order_id IS NOT NULL) hanya dihitung jika status order = 'lunas'
+ * - Pemasukan perubahan pendaftaran hanya dihitung jika status permintaannya = 'lunas'
  */
 const VALID_KAS_JOIN = `
   LEFT JOIN pendaftaran_grup g ON t.grup_id = g.id
   LEFT JOIN addon_orders ao ON t.addon_order_id = ao.id
+  LEFT JOIN perubahan_requests tpr ON t.perubahan_request_id = tpr.id
 `;
 
 const VALID_KAS_CONDITION = (alias = 't') => `(
   ${alias}.tipe = 'pengeluaran'
   OR ${alias}.grup_id IS NULL
   OR (${alias}.addon_order_id IS NOT NULL AND ao.status = 'lunas')
-  OR (${alias}.addon_order_id IS NULL AND g.status = 'lunas')
+  OR (${alias}.perubahan_request_id IS NOT NULL AND tpr.status = 'lunas')
+  OR (${alias}.addon_order_id IS NULL AND ${alias}.perubahan_request_id IS NULL AND g.status = 'lunas')
 )`;
 
 // =========================================================================

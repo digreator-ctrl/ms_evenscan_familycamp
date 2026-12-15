@@ -189,7 +189,7 @@ absensiRoutes.get('/stats-grup', requirePermission('dashboard'), async (c) => {
            COALESCE(SUM(CASE WHEN status = 'lunas' THEN 1 ELSE 0 END), 0) as lunas,
            COALESCE(SUM(CASE WHEN status = 'ditolak' THEN 1 ELSE 0 END), 0) as ditolak,
            COALESCE(SUM(jumlah_anggota), 0) as total_anggota,
-           COALESCE(SUM(CASE WHEN status = 'lunas' THEN grand_total ELSE 0 END), 0) as total_revenue
+           COALESCE(SUM(CASE WHEN status = 'lunas' THEN grand_total ELSE 0 END), 0) + COALESCE((SELECT SUM(ao.total) FROM addon_orders ao JOIN pendaftaran_grup g2 ON g2.id = ao.grup_id WHERE ao.status = 'lunas' AND g2.status != 'draft'), 0) as total_revenue
          FROM pendaftaran_grup`
       )
       .first<{
@@ -341,7 +341,7 @@ absensiRoutes.get('/dashboard', requirePermission('dashboard'), async (c) => {
     const hasil = dashboardKosong();
 
     // Query independen dijalankan paralel agar tidak menambah latensi D1 berganda.
-    const [grupRes, addonOrdersSummaryRes, anggotaRes, scanRes] = await Promise.all([
+    const [grupRes, addonOrdersSummaryRes, perubahanSummaryRes, anggotaRes, scanRes] = await Promise.all([
       db
         .prepare(
           `SELECT status,
@@ -365,6 +365,18 @@ absensiRoutes.get('/dashboard', requirePermission('dashboard'), async (c) => {
            JOIN pendaftaran_grup g ON g.id = ao.grup_id
            WHERE g.status != 'draft'
            GROUP BY ao.status`
+        )
+        .all<{ status: string; tagihan: number; diterima: number }>(),
+      db
+        .prepare(
+          `SELECT r.status,
+                  COALESCE(SUM(r.total), 0) as tagihan,
+                  COALESCE(SUM(COALESCE(r.nominal_dibayar, 0)), 0) as diterima
+           FROM perubahan_requests r
+           JOIN pendaftaran_grup g ON g.id = r.grup_id
+           WHERE g.status != 'draft'
+             AND r.status IN ('menunggu_verifikasi', 'ditolak')
+           GROUP BY r.status`
         )
         .all<{ status: string; tagihan: number; diterima: number }>(),
       db
@@ -430,6 +442,21 @@ absensiRoutes.get('/dashboard', requirePermission('dashboard'), async (c) => {
       totalTagihan += tagihan;
       totalDiterima += diterima;
 
+      if ((statusUtama as readonly string[]).includes(status)) {
+        const target = hasil.pembayaran[status as (typeof statusUtama)[number]] as any;
+        target.tagihan += tagihan;
+        target.diterima += diterima;
+      }
+    }
+
+    // Perubahan pendaftaran yang sudah lunas sudah masuk grand_total grup, jadi hanya
+    // permintaan menunggu verifikasi/ditolak yang digabung agar tidak dobel hitung.
+    for (const row of perubahanSummaryRes.results || []) {
+      const status = String(row.status || '');
+      const tagihan = Number(row.tagihan) || 0;
+      const diterima = Number(row.diterima) || 0;
+      totalTagihan += tagihan;
+      totalDiterima += diterima;
       if ((statusUtama as readonly string[]).includes(status)) {
         const target = hasil.pembayaran[status as (typeof statusUtama)[number]] as any;
         target.tagihan += tagihan;
@@ -560,6 +587,8 @@ absensiRoutes.get('/dashboard', requirePermission('dashboard'), async (c) => {
     let totalNominalSewa = 0;
 
     for (const [key, entry] of sewaByGrupAddon) {
+      // Qty neto 0 (paket diganti/dikurangi habis) bukan penyewa aktif; jangan hitung grup/paketnya.
+      if (entry.qty <= 0) continue;
       const [grupId, addonId] = key.split('|');
       const item = itemMap.get(addonId);
       if (!item) continue;

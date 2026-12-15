@@ -15,6 +15,18 @@ import {
   getKategoriUsia,
   getKategoriUsiaLabel,
 } from '../services/peserta-rules';
+import {
+  LABEL_JENIS_PERUBAHAN,
+  getKatalogSewa,
+  getSewaLunasGrup,
+  hitungDeltaSewa,
+  isPaketSewa,
+  kapasitasPaket,
+  parseJsonSafe,
+  snapshotGrup,
+  validasiStokSewa,
+  type JenisPerubahan,
+} from '../services/perubahan';
 
 type Bindings = {
   DB: D1Database;
@@ -1225,6 +1237,880 @@ pesertaRoutes.post('/pembayaran-addon/:orderToken/upload', async (c) => {
     console.error('Error upload bukti addon:', err);
     return c.json({ error: 'Gagal mengunggah bukti: ' + err.message }, 500);
   }
+});
+
+/**
+ * Tambah Peserta Susulan via link khusus dari admin.
+ * Link hanya berlaku 12 jam sejak dibuat. Setelah peserta mengirim data +
+ * bukti, status menjadi menunggu_verifikasi dan anggota baru BELUM masuk
+ * tabel anggota sampai admin mengonfirmasi.
+ */
+
+const PERUBAHAN_MAX_ANGGOTA = 20;
+const PERAN_TAMBAH_KELUARGA = [
+  'Ayah',
+  'Ibu',
+  'Suami',
+  'Istri',
+  'Anak',
+  'Kakek',
+  'Nenek',
+  'Paman',
+  'Bibi',
+  'Saudara Kandung',
+  'Sepupu',
+  'Peserta',
+];
+
+function isPerubahanExpired(reqRow: any): boolean {
+  const expires = Date.parse(reqRow?.expires_at || '');
+  return Number.isFinite(expires) && expires <= Date.now();
+}
+
+async function getPerubahanRequest(db: D1Database, token: string) {
+  const reqRow = await db
+    .prepare(`SELECT * FROM perubahan_requests WHERE request_token = ?`)
+    .bind(token)
+    .first<any>();
+  if (!reqRow) return null;
+
+  if (reqRow.status === 'menunggu_pengisian' && isPerubahanExpired(reqRow)) {
+    await db
+      .prepare(
+        `UPDATE perubahan_requests
+         SET status = 'kedaluwarsa'
+         WHERE id = ? AND status = 'menunggu_pengisian'`
+      )
+      .bind(reqRow.id)
+      .run();
+    reqRow.status = 'kedaluwarsa';
+  }
+  return reqRow;
+}
+
+async function validateBuktiTransferFile(bukti: unknown): Promise<{ file: File; ext: string } | { error: string }> {
+  if (!bukti || typeof bukti === 'string') {
+    return { error: 'File bukti transfer wajib diunggah.' };
+  }
+  const file = bukti as File;
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp'];
+  if (!allowedTypes.includes(file.type)) {
+    return { error: 'Format bukti transfer harus JPG, PNG, atau WEBP.' };
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    return { error: 'Ukuran file bukti maksimal 5MB.' };
+  }
+  let ext = 'jpg';
+  if (file.type === 'image/png') ext = 'png';
+  else if (file.type === 'image/webp') ext = 'webp';
+  return { file, ext };
+}
+
+/**
+ * GET /api/peserta/perubahan/:token
+ * Satu link perubahan berisi dua pilihan: tambah/edit peserta dan
+ * tambah/edit paket sewa (hanya Paket A/B/C).
+ */
+pesertaRoutes.get('/perubahan/:token', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database D1 tidak terhubung' }, 500);
+
+  const token = c.req.param('token');
+  if (!token) return c.json({ error: 'Link perubahan tidak valid', code: 'LINK_INVALID' }, 400);
+
+  try {
+    const reqRow = await getPerubahanRequest(db, token);
+    if (!reqRow) {
+      return c.json(
+        {
+          error: 'Link perubahan tidak ditemukan atau sudah tidak berlaku. Silakan meminta link baru dari admin.',
+          code: 'LINK_INVALID',
+        },
+        404
+      );
+    }
+
+    const grup = await db
+      .prepare(
+        `SELECT id, tipe, pic_nama, pic_whatsapp, provinsi, kota, jumlah_anggota, nomor_grup, status,
+                biaya_wajib, biaya_addon, grand_total, nominal_dibayar
+         FROM pendaftaran_grup WHERE id = ?`
+      )
+      .bind(reqRow.grup_id)
+      .first<any>();
+    if (!grup) return c.json({ error: 'Data pendaftaran tidak ditemukan', code: 'GROUP_NOT_FOUND' }, 404);
+
+    const [anggotaRes, itemsRes, settingsRes, tarif, activeBank, katalog, sewaSaatIni] = await Promise.all([
+      db
+        .prepare(`SELECT id, nomor_peserta, nama, peran, jenis_kelamin, usia, is_gratis, makan_dicover FROM anggota WHERE grup_id = ? ORDER BY created_at ASC`)
+        .bind(grup.id)
+        .all(),
+      db.prepare(`SELECT * FROM perubahan_items WHERE request_id = ? ORDER BY created_at ASC`).bind(reqRow.id).all(),
+      db.prepare(`SELECT key, value FROM app_settings`).all<{ key: string; value: string }>(),
+      getTarifSettings(db),
+      getActiveBankInfo(db),
+      getKatalogSewa(db),
+      getSewaLunasGrup(db, grup.id),
+    ]);
+    const settingsMap = new Map((settingsRes.results || []).map((s) => [s.key, s.value]));
+    const katalogMap = new Map(katalog.map((item: any) => [item.id, item]));
+    const expired = isPerubahanExpired(reqRow);
+    const canSubmit = reqRow.status === 'menunggu_pengisian' && !expired;
+    const canUploadBukti = reqRow.status === 'ditolak' && !expired && Number(reqRow.total || 0) > 0;
+
+    return c.json({
+      success: true,
+      data: {
+        request: {
+          id: reqRow.id,
+          jenis: reqRow.jenis || 'tambah_peserta',
+          jenis_label: LABEL_JENIS_PERUBAHAN[(reqRow.jenis || 'tambah_peserta') as JenisPerubahan],
+          status: expired && reqRow.status === 'menunggu_pengisian' ? 'kedaluwarsa' : reqRow.status,
+          total: reqRow.total,
+          delta_total: reqRow.delta_total || 0,
+          refund_status: reqRow.refund_status || 'tidak_ada',
+          refund_nominal: reqRow.refund_nominal || 0,
+          snapshot_before: parseJsonSafe(reqRow.snapshot_before, null),
+          snapshot_after: parseJsonSafe(reqRow.snapshot_after, null),
+          bukti_url: reqRow.bukti_url,
+          alasan_tolak: reqRow.alasan_tolak,
+          catatan: reqRow.catatan,
+          created_at: reqRow.created_at,
+          created_by: reqRow.created_by,
+          expires_at: reqRow.expires_at,
+          submitted_at: reqRow.submitted_at,
+          submitted_by: reqRow.submitted_by,
+          paid_at: reqRow.paid_at,
+          confirmed_at: reqRow.confirmed_at,
+          confirmed_by: reqRow.confirmed_by,
+          expired,
+          can_submit: canSubmit,
+          can_upload_bukti: canUploadBukti,
+        },
+        grup,
+        anggota: anggotaRes.results || [],
+        items: itemsRes.results || [],
+        // Hanya Paket A/B/C yang dapat dipilih/diubah lewat link ini.
+        katalog_sewa: katalog.filter(isPaketSewa),
+        sewa_saat_ini: sewaSaatIni.map((item: any) => ({
+          ...item,
+          kategori: katalogMap.get(item.addon_id)?.kategori || null,
+          fasilitas: katalogMap.get(item.addon_id)?.fasilitas || null,
+          kapasitas: katalogMap.get(item.addon_id)?.kapasitas ?? null,
+        })),
+        tarif_info: tarif,
+        bank_info: {
+          bank: activeBank?.bank || settingsMap.get('rekening_bank') || 'BCA Syariah',
+          nomor_rekening: activeBank?.nomor_rekening || settingsMap.get('rekening_nomor') || '0680909090',
+          atas_nama: activeBank?.atas_nama || settingsMap.get('rekening_atas_nama') || 'Yayasan Muslim Scene Official',
+          kontak_panitia_wa: settingsMap.get('kontak_panitia_wa') || '081234567890',
+          rekening_aktif: Boolean(activeBank),
+        },
+        nama_acara: settingsMap.get('nama_acara') || 'Family Camp',
+      },
+    });
+  } catch (err: any) {
+    console.error('Error get perubahan:', err);
+    return c.json({ error: 'Gagal mengambil data perubahan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * POST /api/peserta/perubahan/:token/submit
+ * Multipart: jenis + payload (JSON string) + bukti (wajib bila selisih > 0).
+ * Pengajuan hanya menyimpan snapshot; data utama berubah setelah admin ACC.
+ */
+pesertaRoutes.post('/perubahan/:token/submit', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database D1 tidak terhubung' }, 500);
+
+  const token = c.req.param('token');
+  const reqRow = await getPerubahanRequest(db, token);
+  if (!reqRow) {
+    return c.json(
+      { error: 'Link perubahan tidak ditemukan. Silakan meminta link baru dari admin.', code: 'LINK_INVALID' },
+      404
+    );
+  }
+  if (reqRow.status === 'kedaluwarsa' || isPerubahanExpired(reqRow)) {
+    return c.json(
+      {
+        error: 'Link perubahan sudah kedaluwarsa (berlaku 12 jam). Silakan meminta link baru dari admin.',
+        code: 'LINK_EXPIRED',
+      },
+      410
+    );
+  }
+  if (reqRow.status !== 'menunggu_pengisian') {
+    return c.json(
+      { error: 'Pengajuan perubahan ini sudah dikirim dan tidak dapat dikirim ulang.', code: 'ALREADY_SUBMITTED' },
+      409
+    );
+  }
+
+  const grup = await db.prepare(`SELECT * FROM pendaftaran_grup WHERE id = ?`).bind(reqRow.grup_id).first<any>();
+  if (!grup) return c.json({ error: 'Data pendaftaran tidak ditemukan' }, 404);
+  if (grup.status !== 'lunas') {
+    return c.json({ error: 'Pendaftaran utama belum lunas. Silakan hubungi admin.' }, 409);
+  }
+
+  const body = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+  const jenisInput = String(body['jenis'] || 'tambah_peserta');
+  if (!['tambah_peserta', 'ubah_sewa', 'edit_peserta_paket', 'tambah_edit_peserta'].includes(jenisInput)) {
+    return c.json({ error: 'Jenis perubahan tidak valid.' }, 400);
+  }
+  // Layar tunggal tambah/edit peserta disimpan sebagai edit_peserta_paket agar
+  // kompatibel dengan CHECK constraint dan pengajuan lama; labelnya
+  // "Tambah atau Edit Peserta" dan snapshot dapat berisi campuran
+  // tambah + edit + kurangi dalam satu pengajuan.
+  const jenis = (jenisInput === 'tambah_edit_peserta' ? 'edit_peserta_paket' : jenisInput) as JenisPerubahan;
+  const isUnifiedPeserta = jenisInput === 'tambah_edit_peserta';
+
+  let payload: any = {};
+  try {
+    const rawPayload = typeof body['payload'] === 'string' ? body['payload'] : '{}';
+    payload = JSON.parse(rawPayload || '{}');
+  } catch {
+    return c.json({ error: 'Data pengajuan perubahan tidak valid.' }, 400);
+  }
+  // Kompatibilitas payload lama kasus 1.
+  if (jenis === 'tambah_peserta' && !Array.isArray(payload.anggota) && typeof body['anggota'] === 'string') {
+    try {
+      payload.anggota = JSON.parse(body['anggota']);
+    } catch {
+      return c.json({ error: 'Data peserta tambahan tidak valid.' }, 400);
+    }
+  }
+
+  const tarif = await getTarifSettings(db);
+  const snapshotBefore = await snapshotGrup(db, grup);
+  let snapshotAfter: any = null;
+  let deltaTotal = 0;
+  let sanitizedTambah: any[] = [];
+
+  if (jenis === 'tambah_peserta') {
+    const anggotaList = Array.isArray(payload.anggota) ? payload.anggota : [];
+    if (anggotaList.length === 0) return c.json({ error: 'Minimal 1 peserta tambahan wajib diisi.' }, 400);
+    if (anggotaList.length > PERUBAHAN_MAX_ANGGOTA) {
+      return c.json({ error: `Maksimal ${PERUBAHAN_MAX_ANGGOTA} peserta tambahan dalam satu link.` }, 400);
+    }
+
+    for (let i = 0; i < anggotaList.length; i++) {
+      const m = anggotaList[i] || {};
+      const nama = typeof m.nama === 'string' ? m.nama.trim() : '';
+      const usia = typeof m.usia === 'number' ? m.usia : parseInt(m.usia, 10);
+      const jenisKelamin = m.jenis_kelamin;
+      let peran = typeof m.peran === 'string' ? m.peran.trim() : '';
+
+      if (nama.length < 2) return c.json({ error: `Nama peserta tambahan ke-${i + 1} wajib diisi minimal 2 karakter.` }, 400);
+      if (!Number.isInteger(usia) || usia < 0 || usia > 120) {
+        return c.json({ error: `Usia peserta tambahan ke-${i + 1} (${nama}) wajib diisi 0-120 tahun.` }, 400);
+      }
+      if (!['Ikhwan', 'Akhwat'].includes(jenisKelamin)) {
+        return c.json({ error: `Jenis kelamin peserta tambahan ke-${i + 1} (${nama}) wajib dipilih.` }, 400);
+      }
+      if (grup.tipe === 'keluarga') {
+        if (!PERAN_TAMBAH_KELUARGA.includes(peran)) {
+          return c.json({ error: `Peran peserta tambahan ke-${i + 1} (${nama}) wajib dipilih.` }, 400);
+        }
+      } else {
+        peran = 'Peserta';
+      }
+      if (['Ayah', 'Suami', 'Kakek', 'Paman'].includes(peran) && jenisKelamin !== 'Ikhwan') {
+        return c.json({ error: `Peran ${peran} untuk ${nama} harus berjenis kelamin Ikhwan.` }, 400);
+      }
+      if (['Ibu', 'Istri', 'Nenek', 'Bibi'].includes(peran) && jenisKelamin !== 'Akhwat') {
+        return c.json({ error: `Peran ${peran} untuk ${nama} harus berjenis kelamin Akhwat.` }, 400);
+      }
+
+      const makanDicover = usia <= 5 && tarif.harga_balita === 0 && Boolean(m.makan_dicover);
+      const biaya = hitungBiayaWajib(
+        [{ usia, makan_dicover: makanDicover }],
+        tarif.harga_per_orang,
+        tarif.harga_anak,
+        tarif.harga_balita
+      ).biaya_wajib;
+
+      sanitizedTambah.push({
+        id: 'tpi_' + nanoid(12),
+        nama,
+        jenis_kelamin: jenisKelamin,
+        peran,
+        usia,
+        ukuran_kaos: typeof m.ukuran_kaos === 'string' && m.ukuran_kaos.trim() ? m.ukuran_kaos.trim() : '-',
+        catatan_medis: typeof m.catatan_medis === 'string' && m.catatan_medis.trim() ? m.catatan_medis.trim() : null,
+        provinsi: typeof m.provinsi === 'string' && m.provinsi.trim() ? m.provinsi.trim() : grup.provinsi || null,
+        kota: typeof m.kota === 'string' && m.kota.trim() ? m.kota.trim() : grup.kota || null,
+        is_gratis: biaya > 0 ? 0 : 1,
+        makan_dicover: tarif.harga_balita > 0 && usia <= 5 ? 1 : makanDicover ? 1 : 0,
+        biaya,
+      });
+    }
+
+    deltaTotal = sanitizedTambah.reduce((sum, item) => sum + item.biaya, 0);
+    snapshotAfter = {
+      ...snapshotBefore,
+      anggota: [...snapshotBefore.anggota, ...sanitizedTambah],
+      peserta_tambahan: sanitizedTambah,
+      ringkasan: sanitizedTambah.map((item) => `Tambah ${item.nama} (${item.peran}, ${item.usia} th)`),
+      delta_total: deltaTotal,
+    };
+  } else if (jenis === 'ubah_sewa') {
+    const pendingOrder = await db
+      .prepare(
+        `SELECT id, status FROM addon_orders
+         WHERE grup_id = ? AND status IN ('menunggu_pembayaran', 'menunggu_verifikasi', 'ditolak')
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .bind(grup.id)
+      .first<any>();
+    if (pendingOrder) {
+      return c.json(
+        { error: 'Masih ada tagihan tambah sewa yang belum selesai. Selesaikan atau minta admin membatalkannya sebelum mengubah paket sewa.' },
+        409
+      );
+    }
+
+    const katalog = await getKatalogSewa(db);
+    const katalogMap = new Map(katalog.map((item: any) => [item.id, item]));
+    const current = await getSewaLunasGrup(db, grup.id);
+    const desired = new Map<string, number>(current.map((item: any) => [item.addon_id, Number(item.qty || 0)]));
+    const submittedItems = Array.isArray(payload.items) ? payload.items : [];
+    if (submittedItems.length === 0) return c.json({ error: 'Pilih jumlah akhir paket sewa terlebih dahulu.' }, 400);
+
+    for (const raw of submittedItems) {
+      const addonId = String(raw?.addon_id || '');
+      const qty = typeof raw?.qty === 'number' ? raw.qty : parseInt(raw?.qty, 10);
+      if (!katalogMap.has(addonId)) return c.json({ error: 'Ada paket sewa yang tidak ditemukan atau sudah nonaktif.' }, 400);
+      if (!isPaketSewa(katalogMap.get(addonId))) {
+        return c.json({ error: 'Link perubahan hanya dapat mengubah Paket A, Paket B, atau Paket C. Untuk item satuan, silakan hubungi admin.' }, 400);
+      }
+      if (!Number.isInteger(qty) || qty < 0 || qty > 20) {
+        return c.json({ error: `Jumlah ${katalogMap.get(addonId).nama} harus 0-20.` }, 400);
+      }
+      desired.set(addonId, qty);
+    }
+
+    const hasil = hitungDeltaSewa(current, desired, katalog);
+    if (hasil.adjustments.length === 0) return c.json({ error: 'Belum ada perubahan paket sewa dari kondisi saat ini.' }, 400);
+    const stokError = await validasiStokSewa(db, grup.id, hasil.finalItems, katalog);
+    if (stokError) return c.json({ error: stokError }, 409);
+
+    deltaTotal = hasil.delta;
+    snapshotAfter = {
+      ...snapshotBefore,
+      sewa: hasil.finalItems,
+      penyesuaian_sewa: hasil.adjustments,
+      ringkasan: hasil.ringkasan,
+      delta_total: deltaTotal,
+    };
+  } else if (isUnifiedPeserta) {
+    const anggotaRes = await db
+      .prepare(`SELECT * FROM anggota WHERE grup_id = ? ORDER BY created_at ASC`)
+      .bind(grup.id)
+      .all<any>();
+    const anggota = anggotaRes.results || [];
+    const anggotaMap = new Map(anggota.map((a: any) => [a.id, a]));
+    const hapusIds = Array.isArray(payload.hapus_anggota_ids)
+      ? [...new Set(payload.hapus_anggota_ids.map((id: any) => String(id)))]
+      : [];
+    const editRaw = Array.isArray(payload.perubahan_anggota) ? payload.perubahan_anggota : [];
+    const tambahRaw = Array.isArray(payload.anggota_baru) ? payload.anggota_baru : [];
+
+    for (const id of hapusIds) {
+      if (!anggotaMap.has(id)) return c.json({ error: 'Ada peserta yang akan dikurangi tidak ditemukan dalam grup ini.' }, 400);
+    }
+    if (tambahRaw.length > PERUBAHAN_MAX_ANGGOTA) {
+      return c.json({ error: `Maksimal ${PERUBAHAN_MAX_ANGGOTA} peserta tambahan dalam satu link.` }, 400);
+    }
+    const sisaExisting = anggota.filter((a: any) => !hapusIds.includes(a.id));
+    const minimalAnggota = grup.tipe === 'keluarga' ? 2 : 1;
+    if (sisaExisting.length + tambahRaw.length < minimalAnggota) {
+      return c.json(
+        {
+          error:
+            grup.tipe === 'keluarga'
+              ? 'Pendaftaran keluarga harus menyisakan minimal 2 peserta. Kurangi pilihan pengurangan atau hubungi admin.'
+              : 'Minimal 1 peserta harus tersisa dalam pendaftaran.',
+        },
+        400
+      );
+    }
+
+    const biayaOf = (usia: number, makanDicover: boolean) =>
+      hitungBiayaWajib(
+        [{ usia, makan_dicover: makanDicover }],
+        tarif.harga_per_orang,
+        tarif.harga_anak,
+        tarif.harga_balita
+      ).biaya_wajib;
+    const validasiOrang = (m: any, label: string) => {
+      const nama = typeof m?.nama === 'string' ? m.nama.trim().replace(/\s+/g, ' ') : '';
+      const usia = typeof m?.usia === 'number' ? m.usia : parseInt(m?.usia, 10);
+      const jenisKelamin = m?.jenis_kelamin;
+      let peran = typeof m?.peran === 'string' ? m.peran.trim() : '';
+      if (nama.length < 3) return { error: `Nama ${label} wajib diisi minimal 3 karakter.` };
+      if (!Number.isInteger(usia) || usia < 0 || usia > 120) {
+        return { error: `Usia ${label} (${nama}) wajib diisi 0-120 tahun.` };
+      }
+      if (!['Ikhwan', 'Akhwat'].includes(jenisKelamin)) {
+        return { error: `Jenis kelamin ${label} (${nama}) wajib dipilih.` };
+      }
+      if (grup.tipe === 'keluarga') {
+        if (!PERAN_TAMBAH_KELUARGA.includes(peran)) {
+          return { error: `Peran ${label} (${nama}) wajib dipilih.` };
+        }
+      } else {
+        peran = 'Peserta';
+      }
+      if (['Ayah', 'Suami', 'Kakek', 'Paman'].includes(peran) && jenisKelamin !== 'Ikhwan') {
+        return { error: `Peran ${peran} untuk ${nama} harus berjenis kelamin Ikhwan.` };
+      }
+      if (['Ibu', 'Istri', 'Nenek', 'Bibi'].includes(peran) && jenisKelamin !== 'Akhwat') {
+        return { error: `Peran ${peran} untuk ${nama} harus berjenis kelamin Akhwat.` };
+      }
+      const makanDicover = usia <= 5 && tarif.harga_balita === 0 && Boolean(m?.makan_dicover);
+      return { nama, usia, jenis_kelamin: jenisKelamin, peran, makan_dicover: makanDicover, biaya: biayaOf(usia, makanDicover) };
+    };
+
+    // Edit peserta terdaftar (hanya yang benar-benar berubah yang dicatat).
+    const perubahanAnggota: any[] = [];
+    const editMap = new Map<string, any>();
+    for (const raw of editRaw) {
+      const anggotaId = String(raw?.anggota_id || '');
+      const lama = anggotaMap.get(anggotaId);
+      if (!lama || hapusIds.includes(anggotaId)) {
+        return c.json({ error: 'Ada data edit peserta yang tidak ditemukan dalam grup ini.' }, 400);
+      }
+      if (editMap.has(anggotaId)) return c.json({ error: `Data edit untuk ${lama.nama} terkirim lebih dari sekali.` }, 400);
+      const v: any = validasiOrang(raw, `peserta terdaftar ${lama.nama}`);
+      if (v.error) return c.json({ error: v.error }, 400);
+      const sebelum = {
+        nama: lama.nama,
+        peran: lama.peran,
+        jenis_kelamin: lama.jenis_kelamin,
+        usia: Number(lama.usia || 0),
+        makan_dicover: Boolean(lama.makan_dicover),
+      };
+      const sesudah = {
+        nama: v.nama,
+        peran: v.peran,
+        jenis_kelamin: v.jenis_kelamin,
+        usia: v.usia,
+        makan_dicover: v.makan_dicover,
+        is_gratis: v.biaya > 0 ? 0 : 1,
+      };
+      editMap.set(anggotaId, sesudah);
+      const berubah =
+        sebelum.nama !== sesudah.nama ||
+        sebelum.peran !== sesudah.peran ||
+        sebelum.jenis_kelamin !== sesudah.jenis_kelamin ||
+        sebelum.usia !== sesudah.usia ||
+        sebelum.makan_dicover !== sesudah.makan_dicover;
+      if (berubah) {
+        perubahanAnggota.push({
+          anggota_id: anggotaId,
+          nomor_peserta: lama.nomor_peserta || null,
+          sebelum,
+          sesudah,
+          delta_biaya: v.biaya - biayaOf(sebelum.usia, sebelum.makan_dicover),
+        });
+      }
+    }
+
+    // Peserta baru.
+    for (let i = 0; i < tambahRaw.length; i++) {
+      const m = tambahRaw[i] || {};
+      const v: any = validasiOrang(m, `peserta baru ke-${i + 1}`);
+      if (v.error) return c.json({ error: v.error }, 400);
+      sanitizedTambah.push({
+        id: 'tpi_' + nanoid(12),
+        nama: v.nama,
+        jenis_kelamin: v.jenis_kelamin,
+        peran: v.peran,
+        usia: v.usia,
+        ukuran_kaos: typeof m.ukuran_kaos === 'string' && m.ukuran_kaos.trim() ? m.ukuran_kaos.trim() : '-',
+        catatan_medis: typeof m.catatan_medis === 'string' && m.catatan_medis.trim() ? m.catatan_medis.trim() : null,
+        provinsi: typeof m.provinsi === 'string' && m.provinsi.trim() ? m.provinsi.trim() : grup.provinsi || null,
+        kota: typeof m.kota === 'string' && m.kota.trim() ? m.kota.trim() : grup.kota || null,
+        is_gratis: v.biaya > 0 ? 0 : 1,
+        makan_dicover: tarif.harga_balita > 0 && v.usia <= 5 ? 1 : v.makan_dicover ? 1 : 0,
+        biaya: v.biaya,
+      });
+    }
+
+    if (perubahanAnggota.length === 0 && hapusIds.length === 0 && sanitizedTambah.length === 0) {
+      return c.json({ error: 'Belum ada perubahan peserta. Tambah peserta baru, edit data terdaftar, atau kurangi peserta terlebih dahulu.' }, 400);
+    }
+
+    // Duplikat persis nama+peran pada daftar akhir diblokir.
+    const rosterAkhir = [
+      ...sisaExisting.map((a: any) => {
+        const e = editMap.get(a.id);
+        return { nama: e?.nama ?? a.nama, peran: e?.peran ?? a.peran };
+      }),
+      ...sanitizedTambah.map((item) => ({ nama: item.nama, peran: item.peran })),
+    ];
+    const kunciDuplikat = new Map<string, string>();
+    for (const orang of rosterAkhir) {
+      const kunci = `${String(orang.nama).trim().toLowerCase().replace(/\s+/g, ' ')}|${String(orang.peran).trim().toLowerCase()}`;
+      if (kunciDuplikat.has(kunci)) {
+        return c.json(
+          { error: `Nama "${orang.nama}" dengan peran ${orang.peran} sudah ada dalam grup ini. Periksa kembali agar tidak terjadi data ganda.` },
+          400
+        );
+      }
+      kunciDuplikat.set(kunci, orang.nama);
+    }
+
+    const pesertaDihapus = hapusIds.map((id) => anggotaMap.get(id));
+    const deltaTambah = sanitizedTambah.reduce((sum, item) => sum + item.biaya, 0);
+    const deltaEdit = perubahanAnggota.reduce((sum, item) => sum + item.delta_biaya, 0);
+    const deltaHapus = -pesertaDihapus.reduce(
+      (sum: number, a: any) => sum + biayaOf(Number(a.usia || 0), Boolean(a.makan_dicover)),
+      0
+    );
+    deltaTotal = deltaTambah + deltaEdit + deltaHapus;
+
+    const labelOrang = (o: any) => `${o.nama} (${o.peran}, ${o.usia} th, ${o.jenis_kelamin})`;
+    const ringkasan: string[] = [
+      ...sanitizedTambah.map((item) => `Tambah peserta baru: ${labelOrang(item)}`),
+      ...perubahanAnggota.map((item) => `Edit peserta: ${labelOrang(item.sebelum)} → ${labelOrang(item.sesudah)}`),
+      ...pesertaDihapus.map((a: any) => `Kurangi peserta: ${labelOrang(a)}`),
+    ];
+
+    snapshotAfter = {
+      ...snapshotBefore,
+      anggota: [
+        ...sisaExisting.map((a: any) => {
+          const e = editMap.get(a.id);
+          return e
+            ? { ...a, nama: e.nama, peran: e.peran, jenis_kelamin: e.jenis_kelamin, usia: e.usia, makan_dicover: e.makan_dicover ? 1 : 0, qr_token: undefined, punya_qr: !!a.qr_token }
+            : { ...a, qr_token: undefined, punya_qr: !!a.qr_token };
+        }),
+        ...sanitizedTambah,
+      ],
+      peserta_tambahan: sanitizedTambah,
+      perubahan_anggota: perubahanAnggota,
+      perubahan_nama: perubahanAnggota
+        .filter((item) => item.sebelum.nama !== item.sesudah.nama)
+        .map((item) => ({ anggota_id: item.anggota_id, nama_lama: item.sebelum.nama, nama_baru: item.sesudah.nama })),
+      hapus_anggota_ids: hapusIds,
+      peserta_dihapus: pesertaDihapus.map((a: any) => ({ id: a.id, nomor_peserta: a.nomor_peserta, nama: a.nama, peran: a.peran, usia: a.usia })),
+      penyesuaian_sewa: [],
+      delta_tambah: deltaTambah,
+      delta_edit: deltaEdit,
+      delta_hapus: deltaHapus,
+      delta_peserta: deltaTotal,
+      delta_sewa: 0,
+      ringkasan,
+      delta_total: deltaTotal,
+    };
+  } else {
+    const anggotaRes = await db
+      .prepare(`SELECT * FROM anggota WHERE grup_id = ? ORDER BY created_at ASC`)
+      .bind(grup.id)
+      .all<any>();
+    const anggota = anggotaRes.results || [];
+    const anggotaMap = new Map(anggota.map((a: any) => [a.id, a]));
+    const hapusIds = Array.isArray(payload.hapus_anggota_ids)
+      ? [...new Set(payload.hapus_anggota_ids.map((id: any) => String(id)))]
+      : [];
+    const perubahanNamaRaw = Array.isArray(payload.perubahan_nama) ? payload.perubahan_nama : [];
+    const perubahanNama: any[] = [];
+
+    for (const id of hapusIds) {
+      if (!anggotaMap.has(id)) return c.json({ error: 'Ada peserta yang akan dikurangi tidak ditemukan dalam grup ini.' }, 400);
+    }
+    const sisaAnggota = anggota.filter((a: any) => !hapusIds.includes(a.id));
+    const minimalAnggota = grup.tipe === 'keluarga' ? 2 : 1;
+    if (sisaAnggota.length < minimalAnggota) {
+      return c.json(
+        {
+          error:
+            grup.tipe === 'keluarga'
+              ? 'Pendaftaran keluarga harus menyisakan minimal 2 peserta. Kurangi pilihan pengurangan atau hubungi admin.'
+              : 'Minimal 1 peserta harus tersisa dalam pendaftaran.',
+        },
+        400
+      );
+    }
+
+    for (const raw of perubahanNamaRaw) {
+      const anggotaId = String(raw?.anggota_id || '');
+      const namaBaru = typeof raw?.nama_baru === 'string' ? raw.nama_baru.trim() : '';
+      const lama = anggotaMap.get(anggotaId);
+      if (!lama || hapusIds.includes(anggotaId)) continue;
+      if (namaBaru.length < 2) return c.json({ error: `Nama baru untuk ${lama.nama} minimal 2 karakter.` }, 400);
+      if (namaBaru !== lama.nama) {
+        perubahanNama.push({ anggota_id: anggotaId, nama_lama: lama.nama, nama_baru: namaBaru });
+      }
+    }
+
+    const katalog = await getKatalogSewa(db);
+    const katalogMap = new Map(katalog.map((item: any) => [item.id, item]));
+    const currentSewa = await getSewaLunasGrup(db, grup.id);
+    const paketSaatIni = currentSewa.filter((item: any) => katalogMap.get(item.addon_id)?.kategori === 'paket');
+    const paketBaruId = typeof payload.paket_baru_id === 'string' && payload.paket_baru_id ? payload.paket_baru_id : null;
+    let deltaSewa = 0;
+    let finalSewa = currentSewa;
+    let penyesuaianSewa: any[] = [];
+    let paketBaru: any = null;
+    let paketQty = 0;
+
+    if (paketBaruId) {
+      paketBaru = katalogMap.get(paketBaruId);
+      if (!paketBaru || paketBaru.kategori !== 'paket') {
+        return c.json({ error: 'Paket baru tidak ditemukan atau bukan kategori paket.' }, 400);
+      }
+      const qtyDefault = paketSaatIni.reduce((sum: number, item: any) => sum + Number(item.qty || 0), 0) || 1;
+      paketQty = payload.paket_qty === undefined || payload.paket_qty === null || payload.paket_qty === ''
+        ? qtyDefault
+        : parseInt(payload.paket_qty, 10);
+      if (!Number.isInteger(paketQty) || paketQty < 1 || paketQty > 20) {
+        return c.json({ error: 'Jumlah paket baru harus 1-20.' }, 400);
+      }
+      const kapasitasPerPaket = paketBaru.kapasitas ?? kapasitasPaket(paketBaru);
+      if (!kapasitasPerPaket) {
+        return c.json({ error: `Kapasitas ${paketBaru.nama} belum tercatat di katalog. Hubungi admin sebelum mengganti paket.` }, 409);
+      }
+      const kapasitasTotal = kapasitasPerPaket * paketQty;
+      if (sisaAnggota.length > kapasitasTotal) {
+        return c.json(
+          {
+            error: `${paketBaru.nama} x${paketQty} hanya muat ${kapasitasTotal} peserta, sedangkan peserta setelah pengurangan masih ${sisaAnggota.length}. Kurangi peserta lagi, tambah jumlah paket, atau pilih paket yang lebih besar.`,
+          },
+          409
+        );
+      }
+
+      const desired = new Map<string, number>(currentSewa.map((item: any) => [item.addon_id, Number(item.qty || 0)]));
+      for (const paketLama of paketSaatIni) desired.set(paketLama.addon_id, 0);
+      desired.set(paketBaruId, paketQty);
+      const hasilSewa = hitungDeltaSewa(currentSewa, desired, katalog);
+      deltaSewa = hasilSewa.delta;
+      finalSewa = hasilSewa.finalItems;
+      penyesuaianSewa = hasilSewa.adjustments;
+      const stokError = await validasiStokSewa(db, grup.id, finalSewa, katalog);
+      if (stokError) return c.json({ error: stokError }, 409);
+    }
+
+    const pesertaDihapus = hapusIds.map((id) => anggotaMap.get(id));
+    const deltaPeserta = -pesertaDihapus.reduce((sum: number, a: any) => {
+      const biaya = hitungBiayaWajib(
+        [{ usia: Number(a.usia || 0), makan_dicover: Boolean(a.makan_dicover) }],
+        tarif.harga_per_orang,
+        tarif.harga_anak,
+        tarif.harga_balita
+      ).biaya_wajib;
+      return sum + biaya;
+    }, 0);
+
+    if (perubahanNama.length === 0 && hapusIds.length === 0 && penyesuaianSewa.length === 0) {
+      return c.json({ error: 'Belum ada perubahan nama, pengurangan peserta, atau pergantian paket.' }, 400);
+    }
+
+    deltaTotal = deltaPeserta + deltaSewa;
+    const namaBaruMap = new Map(perubahanNama.map((item) => [item.anggota_id, item.nama_baru]));
+    const ringkasan: string[] = [
+      ...perubahanNama.map((item) => `Ganti nama ${item.nama_lama} → ${item.nama_baru}`),
+      ...pesertaDihapus.map((a: any) => `Kurangi peserta ${a.nama} (${a.nomor_peserta || a.peran})`),
+    ];
+    if (paketBaru) {
+      const paketLamaLabel = paketSaatIni.length
+        ? paketSaatIni.map((item: any) => `${item.nama_item} x${item.qty}`).join(', ')
+        : 'Belum ada paket';
+      ringkasan.push(`Ganti paket ${paketLamaLabel} → ${paketBaru.nama} x${paketQty}`);
+    }
+
+    snapshotAfter = {
+      ...snapshotBefore,
+      anggota: sisaAnggota.map((a: any) => ({ ...a, nama: namaBaruMap.get(a.id) || a.nama, qr_token: undefined, punya_qr: !!a.qr_token })),
+      sewa: finalSewa,
+      perubahan_nama: perubahanNama,
+      hapus_anggota_ids: hapusIds,
+      peserta_dihapus: pesertaDihapus.map((a: any) => ({ id: a.id, nomor_peserta: a.nomor_peserta, nama: a.nama, peran: a.peran, usia: a.usia })),
+      paket_lama: paketSaatIni,
+      paket_baru: paketBaru ? { ...paketBaru, qty: paketQty } : null,
+      penyesuaian_sewa: penyesuaianSewa,
+      delta_peserta: deltaPeserta,
+      delta_sewa: deltaSewa,
+      ringkasan,
+      delta_total: deltaTotal,
+    };
+  }
+
+  const totalBayar = Math.max(deltaTotal, 0);
+  const refundNominal = Math.max(-deltaTotal, 0);
+  const refundStatus = refundNominal > 0 ? 'menunggu_keputusan_admin' : 'tidak_ada';
+  let buktiUrl: string | null = null;
+
+  if (totalBayar > 0) {
+    const checked = await validateBuktiTransferFile(body['bukti']);
+    if ('error' in checked) return c.json({ error: checked.error }, 400);
+    const storageKey = `bukti-perubahan/${reqRow.id}.${checked.ext}`;
+    const storage = new StorageService(c.env.STORAGE);
+    await storage.upload(storageKey, await checked.file.arrayBuffer(), checked.file.type);
+    buktiUrl = `/api/peserta/screenshot/${encodeURIComponent(storageKey)}`;
+  }
+
+  const nowIso = new Date().toISOString();
+  const claim = await db
+    .prepare(
+      `UPDATE perubahan_requests
+       SET status = 'menunggu_verifikasi',
+           jenis = ?,
+           total = ?,
+           delta_total = ?,
+           refund_status = ?,
+           refund_nominal = ?,
+           snapshot_before = ?,
+           snapshot_after = ?,
+           bukti_url = ?,
+           alasan_tolak = NULL,
+           submitted_at = ?,
+           submitted_by = ?,
+           paid_at = ?
+       WHERE id = ? AND status = 'menunggu_pengisian' AND expires_at > ?`
+    )
+    .bind(
+      jenis,
+      totalBayar,
+      deltaTotal,
+      refundStatus,
+      refundNominal,
+      JSON.stringify(snapshotBefore),
+      JSON.stringify(snapshotAfter),
+      buktiUrl,
+      nowIso,
+      grup.pic_nama || 'Peserta',
+      totalBayar > 0 ? nowIso : null,
+      reqRow.id,
+      nowIso
+    )
+    .run();
+
+  if (!claim.meta?.changes) {
+    return c.json(
+      { error: 'Pengajuan perubahan ini sudah dikirim atau link sudah kedaluwarsa.', code: 'ALREADY_SUBMITTED' },
+      409
+    );
+  }
+
+  if (jenis === 'tambah_peserta' || (isUnifiedPeserta && sanitizedTambah.length > 0)) {
+    try {
+      await db.batch(
+        sanitizedTambah.map((item) =>
+          db
+            .prepare(
+              `INSERT INTO perubahan_items (
+                id, request_id, nama, jenis_kelamin, peran, usia, ukuran_kaos, catatan_medis,
+                provinsi, kota, is_gratis, makan_dicover, biaya
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              item.id,
+              reqRow.id,
+              item.nama,
+              item.jenis_kelamin,
+              item.peran,
+              item.usia,
+              item.ukuran_kaos,
+              item.catatan_medis,
+              item.provinsi,
+              item.kota,
+              item.is_gratis,
+              item.makan_dicover,
+              item.biaya
+            )
+        )
+      );
+    } catch (err: any) {
+      await db
+        .prepare(
+          `UPDATE perubahan_requests
+           SET status = 'menunggu_pengisian', total = 0, delta_total = 0,
+               refund_status = 'tidak_ada', refund_nominal = 0,
+               snapshot_before = NULL, snapshot_after = NULL,
+               bukti_url = NULL, submitted_at = NULL, submitted_by = NULL, paid_at = NULL
+           WHERE id = ? AND status = 'menunggu_verifikasi' AND submitted_at = ?`
+        )
+        .bind(reqRow.id, nowIso)
+        .run()
+        .catch(() => undefined);
+      console.error('Error simpan item tambah peserta:', err);
+      return c.json({ error: 'Gagal menyimpan peserta tambahan: ' + err.message }, 500);
+    }
+  }
+
+  return c.json({
+    success: true,
+    message:
+      refundNominal > 0
+        ? 'Pengajuan perubahan berhasil dikirim dan menunggu verifikasi admin. Selisih yang menguntungkan peserta dicatat sebagai kewajiban refund/saldo kredit menunggu keputusan admin; data utama belum berubah.'
+        : 'Pengajuan perubahan berhasil dikirim dan menunggu verifikasi admin. Data utama belum berubah sebelum disetujui.',
+    status: 'menunggu_verifikasi',
+    jenis,
+    jenis_label: LABEL_JENIS_PERUBAHAN[jenis],
+    total: totalBayar,
+    delta_total: deltaTotal,
+    refund_nominal: refundNominal,
+    refund_status: refundStatus,
+    bukti_url: buktiUrl,
+  });
+});
+
+/**
+ * POST /api/peserta/perubahan/:token/upload-bukti
+ * Unggah ulang bukti setelah ditolak admin, selama link belum kedaluwarsa.
+ */
+pesertaRoutes.post('/perubahan/:token/upload-bukti', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database D1 tidak terhubung' }, 500);
+
+  const token = c.req.param('token');
+  const reqRow = await getPerubahanRequest(db, token);
+  if (!reqRow) return c.json({ error: 'Link perubahan tidak ditemukan.', code: 'LINK_INVALID' }, 404);
+  if (isPerubahanExpired(reqRow)) {
+    return c.json(
+      { error: 'Link perubahan sudah kedaluwarsa. Silakan meminta link baru dari admin.', code: 'LINK_EXPIRED' },
+      410
+    );
+  }
+  if (reqRow.status !== 'ditolak') {
+    return c.json({ error: 'Bukti hanya dapat diunggah ulang setelah permintaan ditolak admin.' }, 409);
+  }
+
+  const body = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+  const checked = await validateBuktiTransferFile(body['bukti']);
+  if ('error' in checked) return c.json({ error: checked.error }, 400);
+
+  const storageKey = `bukti-perubahan/${reqRow.id}.${checked.ext}`;
+  const storage = new StorageService(c.env.STORAGE);
+  await storage.upload(storageKey, await checked.file.arrayBuffer(), checked.file.type);
+  const buktiUrl = `/api/peserta/screenshot/${encodeURIComponent(storageKey)}`;
+  const nowIso = new Date().toISOString();
+
+  const claim = await db
+    .prepare(
+      `UPDATE perubahan_requests
+       SET status = 'menunggu_verifikasi', bukti_url = ?, alasan_tolak = NULL, paid_at = ?,
+           refund_status = CASE WHEN refund_nominal > 0 THEN 'menunggu_keputusan_admin' ELSE 'tidak_ada' END,
+           confirmed_at = NULL, confirmed_by = NULL
+       WHERE id = ? AND status = 'ditolak' AND expires_at > ?`
+    )
+    .bind(buktiUrl, nowIso, reqRow.id, nowIso)
+    .run();
+  if (!claim.meta?.changes) {
+    return c.json({ error: 'Permintaan sudah berubah status atau link sudah kedaluwarsa.' }, 409);
+  }
+
+  return c.json({
+    success: true,
+    message: 'Bukti pembayaran berhasil diunggah ulang dan menunggu verifikasi panitia.',
+    status: 'menunggu_verifikasi',
+    bukti_url: buktiUrl,
+  });
 });
 
 /**

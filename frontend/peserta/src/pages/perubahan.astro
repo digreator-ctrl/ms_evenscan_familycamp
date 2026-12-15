@@ -1,0 +1,1148 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Perubahan Pendaftaran Family Camp">
+  <section class="py-8 sm:py-10 px-4">
+    <div class="max-w-2xl mx-auto space-y-5">
+      <div id="loadingBox" class="bg-white rounded-3xl p-10 border border-slate-200/80 shadow-xs text-center space-y-4">
+        <div class="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+        <p class="text-sm font-semibold text-slate-600">Memuat link perubahan...</p>
+      </div>
+
+      <div id="errorBox" class="hidden bg-white rounded-3xl p-8 border border-rose-200 shadow-xs text-center space-y-4">
+        <div class="w-16 h-16 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mx-auto text-2xl font-bold">!</div>
+        <h1 id="errorTitle" class="text-lg font-extrabold text-slate-900">Link Tidak Berlaku</h1>
+        <p id="errorMsg" class="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+          Link perubahan sudah tidak berlaku. Silakan meminta link baru dari admin.
+        </p>
+        <a id="btnWaAdmin" href="#" target="_blank" rel="noopener noreferrer" class="hidden px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-xl transition">
+          Minta Link Baru via WhatsApp
+        </a>
+      </div>
+
+      <div id="contentBox" class="hidden space-y-5">
+        <div id="statusBanner" class="rounded-3xl p-6 border shadow-xs"></div>
+
+        <div class="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
+          <div class="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
+            <div>
+              <span class="inline-block px-2.5 py-1 bg-primary-50 text-primary-700 border border-primary-200 rounded-lg text-[10px] font-black uppercase tracking-wider mb-1">
+                Satu Link Perubahan
+              </span>
+              <h1 class="text-lg font-extrabold text-slate-900" id="txtPicNama">-</h1>
+              <p class="text-xs text-slate-500" id="txtGrupInfo">-</p>
+            </div>
+            <div class="text-right shrink-0">
+              <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Berlaku sampai</span>
+              <span class="text-xs font-bold text-rose-700" id="txtExpires">-</span>
+            </div>
+          </div>
+
+          <div>
+            <h2 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Peserta yang sudah terdaftar</h2>
+            <div id="existingMembers" class="flex flex-wrap gap-1.5"></div>
+          </div>
+
+          <div>
+            <h2 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Paket sewa saat ini</h2>
+            <div id="existingSewa" class="space-y-1.5 text-xs text-slate-600"></div>
+          </div>
+
+          <div class="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs text-amber-900">
+            <p class="font-bold">Ketentuan perubahan</p>
+            <p class="leading-relaxed">Pilih <strong>satu</strong> jenis perubahan dalam link ini. Pengajuan tidak langsung mengubah data utama. Admin memeriksa data, stok/kapasitas, dan bukti pembayaran terlebih dahulu.</p>
+            <div class="flex justify-between gap-3"><span>Tarif usia 0-5 tahun</span><strong id="txtTarifBalita">GRATIS</strong></div>
+            <div class="flex justify-between gap-3"><span>Tarif usia 6-10 tahun</span><strong id="txtTarifAnak">Rp 100.000</strong></div>
+            <div class="flex justify-between gap-3"><span>Tarif usia 11 tahun ke atas</span><strong id="txtTarifDewasa">Rp 200.000</strong></div>
+            <p class="text-[11px] leading-relaxed pt-1">Jika selisih menguntungkan peserta, sistem mencatat kewajiban refund/saldo kredit menunggu keputusan admin.</p>
+          </div>
+        </div>
+
+        <div id="submittedBox" class="hidden bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
+          <div>
+            <span id="submittedJenis" class="inline-block px-2.5 py-1 bg-violet-50 text-violet-700 border border-violet-200 rounded-lg text-[10px] font-black uppercase tracking-wider mb-1">Perubahan</span>
+            <h2 class="text-base font-extrabold text-slate-900">Ringkasan Pengajuan</h2>
+          </div>
+          <ul id="submittedItems" class="space-y-2 text-sm text-slate-700 list-disc pl-5"></ul>
+          <div class="space-y-1.5 border-t border-slate-100 pt-3 text-sm">
+            <div class="flex justify-between"><span class="font-semibold text-slate-600">Selisih perubahan</span><strong id="submittedDelta">Rp 0</strong></div>
+            <div class="flex justify-between"><span class="font-semibold text-slate-600">Kekurangan dibayar</span><strong id="submittedTotal">Rp 0</strong></div>
+            <div id="submittedRefundRow" class="hidden flex justify-between text-amber-700"><span class="font-semibold">Refund / saldo kredit</span><strong id="submittedRefund">Rp 0</strong></div>
+          </div>
+          <div id="rejectedBox" class="hidden space-y-3">
+            <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              <strong>Pengajuan ditolak admin:</strong> <span id="rejectedReason">-</span>
+            </div>
+            <form id="formUploadUlang" class="hidden space-y-3">
+              <label class="block text-xs font-bold text-slate-700" for="inputBuktiUlang">Unggah bukti pembayaran baru</label>
+              <input id="inputBuktiUlang" type="file" accept="image/jpeg,image/png,image/webp" class="block w-full text-xs border border-slate-300 rounded-xl p-3 bg-white" />
+              <div id="uploadUlangAlert" class="hidden p-3 rounded-xl text-xs font-semibold"></div>
+              <button type="submit" id="btnUploadUlang" class="w-full py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-bold transition">
+                Kirim Bukti Baru
+              </button>
+            </form>
+            <p id="rejectedNewLink" class="hidden text-xs text-slate-500 leading-relaxed">Jika isi perubahan perlu direvisi, silakan meminta link baru dari admin.</p>
+          </div>
+        </div>
+
+        <form id="formPerubahan" class="hidden space-y-5">
+          <div class="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Pilih Jenis Perubahan</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Satu link untuk satu pengajuan. Link lain dapat diminta ke admin bila perlu perubahan berikutnya.</p>
+            </div>
+            <div class="grid gap-2.5">
+              <label class="choice-card flex gap-3 p-4 rounded-2xl border-2 border-slate-200 cursor-pointer transition">
+                <input type="radio" name="jenisPerubahan" value="peserta" class="mt-1 accent-violet-700" checked />
+                <span><strong class="block text-sm text-slate-900">1. Tambah atau Edit Peserta</strong><span class="text-xs text-slate-500">Menambah orang ke kelompok yang sama, ganti nama peserta, atau mengurangi peserta.</span></span>
+              </label>
+              <label class="choice-card flex gap-3 p-4 rounded-2xl border-2 border-slate-200 cursor-pointer transition">
+                <input type="radio" name="jenisPerubahan" value="ubah_sewa" class="mt-1 accent-violet-700" />
+                <span><strong class="block text-sm text-slate-900">2. Tambah atau Edit Paket Sewa</strong><span class="text-xs text-slate-500">Menambah, mengurangi, atau mengganti Paket A, Paket B, atau Paket C.</span></span>
+              </label>
+            </div>
+          </div>
+
+          <div id="sectionPeserta" class="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-5">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Tambah atau Edit Peserta</h2>
+              <p class="text-xs text-slate-500 mt-0.5 leading-relaxed">Data peserta yang sudah terdaftar terkunci agar tidak tidak sengaja berubah. Klik <strong>Edit</strong> atau <strong>Kurangi</strong> pada peserta yang dimaksud, lalu konfirmasi dulu. Peserta baru ditambah lewat tombol di bawah daftar. Semua perubahan baru berlaku setelah admin menyetujui.</p>
+            </div>
+            <div class="space-y-3">
+              <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Peserta yang sudah terdaftar</h3>
+              <div id="existingMemberContainer" class="space-y-3"></div>
+            </div>
+            <div class="space-y-3 border-t border-slate-100 pt-4">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Peserta baru</h3>
+                  <p class="text-[11px] text-slate-500 mt-0.5">Domisili mengikuti data PIC pendaftaran awal.</p>
+                </div>
+                <button type="button" id="btnAddMember" class="shrink-0 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition">+ Tambah Peserta</button>
+              </div>
+              <div id="memberContainer" class="space-y-4"></div>
+              <p id="noNewMember" class="text-xs text-slate-400 italic">Belum ada peserta baru. Klik + Tambah Peserta bila ingin menambah orang.</p>
+            </div>
+          </div>
+
+          <div id="sectionSewa" class="hidden bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-5">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Tambah atau Edit Paket Sewa</h2>
+              <p class="text-xs text-slate-500 mt-0.5 leading-relaxed">Paket yang sudah disewa terkunci agar tidak tidak sengaja berubah. Klik <strong>Edit</strong> atau <strong>Kurangi</strong> pada paket yang dimaksud, lalu konfirmasi dulu. Paket baru ditambah lewat tombol di bawah daftar. Hanya Paket A, B, dan C yang dapat diajukan lewat link ini. Semua perubahan baru berlaku setelah admin menyetujui.</p>
+            </div>
+            <div class="space-y-3">
+              <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Paket yang sudah disewa</h3>
+              <div id="existingSewaContainer" class="space-y-3"></div>
+            </div>
+            <div class="space-y-3 border-t border-slate-100 pt-4">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Paket baru</h3>
+                  <p class="text-[11px] text-slate-500 mt-0.5">Pilih Paket A, B, atau C beserta jumlah tambahannya.</p>
+                </div>
+                <button type="button" id="btnAddSewa" class="shrink-0 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition">+ Tambah Paket Sewa</button>
+              </div>
+              <div id="newSewaContainer" class="space-y-3"></div>
+              <p id="noNewSewa" class="text-xs text-slate-400 italic">Belum ada paket baru. Klik + Tambah Paket Sewa bila ingin menambah paket.</p>
+            </div>
+            <p id="kapasitasSewaInfo" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed"></p>
+          </div>
+
+          <div class="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs space-y-4">
+            <h2 class="text-base font-extrabold text-slate-900">Selisih Biaya</h2>
+            <div class="p-4 rounded-2xl bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span id="txtTotalLabel" class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Total yang harus ditransfer</span>
+                <span id="txtTotal" class="text-2xl font-black text-amber-400 font-mono">Rp 0</span>
+                <span id="txtDeltaInfo" class="block text-[11px] text-slate-300 mt-1"></span>
+              </div>
+              <button type="button" id="btnCopyTotal" class="px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-xs font-bold transition">Salin Nominal</button>
+            </div>
+
+            <div id="refundInfo" class="hidden p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+              Selisih ini menguntungkan peserta. Tidak perlu transfer. Setelah admin menyetujui perubahan, nominal tersebut dicatat sebagai kewajiban refund/saldo kredit menunggu keputusan admin.
+            </div>
+
+            <div id="bankBox" class="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-2 text-xs">
+              <div class="flex justify-between gap-3"><span class="text-slate-500 font-semibold">Bank tujuan</span><strong id="txtBank">-</strong></div>
+              <div class="flex justify-between gap-3">
+                <span class="text-slate-500 font-semibold">Nomor rekening</span>
+                <span class="flex items-center gap-2"><strong id="txtNoRek" class="font-mono">-</strong><button type="button" id="btnCopyRek" class="px-2 py-1 bg-white border border-slate-300 rounded-lg text-[10px] font-bold">Salin</button></span>
+              </div>
+              <div class="flex justify-between gap-3"><span class="text-slate-500 font-semibold">Atas nama</span><strong id="txtAtasNama">-</strong></div>
+            </div>
+
+            <div id="proofBox" class="space-y-2">
+              <label class="block text-xs font-bold text-slate-700" for="inputBukti">Bukti transfer kekurangan</label>
+              <input id="inputBukti" type="file" accept="image/jpeg,image/png,image/webp" class="block w-full text-xs border border-slate-300 rounded-xl p-3 bg-white" />
+              <p class="text-[11px] text-slate-400">Format JPG, PNG, atau WEBP. Maksimal 5MB.</p>
+              <img id="imgPreview" alt="Preview bukti transfer" class="hidden max-h-52 rounded-2xl border border-slate-200 mx-auto" />
+            </div>
+
+            <div class="space-y-2">
+              <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Ringkasan perubahan</h3>
+              <ul id="ringkasanList" class="space-y-1.5 text-xs text-slate-700 list-disc pl-5"></ul>
+              <p id="ringkasanKosong" class="text-xs text-slate-400 italic">Belum ada perubahan. Lakukan perubahan pada pilihan di atas terlebih dahulu.</p>
+            </div>
+
+            <label class="flex items-start gap-2.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 cursor-pointer">
+              <input type="checkbox" id="inputKonfirmasiRingkasan" class="mt-0.5 accent-violet-700" />
+              <span>Saya sudah memeriksa ringkasan perubahan di atas dan data yang saya isi sudah benar. Saya memahami perubahan baru berlaku setelah admin menyetujui.</span>
+            </label>
+
+            <div id="submitAlert" class="hidden p-3.5 rounded-xl text-xs font-semibold"></div>
+            <button type="submit" id="btnSubmit" class="w-full py-3.5 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-300 text-white rounded-xl text-sm font-bold transition shadow-xs">
+              Kirim Pengajuan Perubahan
+            </button>
+            <p class="text-[11px] text-slate-400 text-center leading-relaxed">Setelah terkirim, status menjadi menunggu verifikasi. Data utama belum berubah sebelum admin menyetujui.</p>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div id="confirmModal" class="hidden fixed inset-0 z-50 items-end sm:items-center justify-center p-4 bg-slate-900/60">
+      <div class="bg-white rounded-3xl w-full max-w-md p-6 space-y-4 shadow-xl">
+        <h2 id="confirmTitle" class="text-base font-extrabold text-slate-900">Konfirmasi</h2>
+        <div id="confirmBody" class="text-sm text-slate-600 leading-relaxed space-y-2"></div>
+        <div class="grid grid-cols-2 gap-3">
+          <button type="button" id="btnConfirmCancel" class="py-3 border border-slate-300 rounded-xl text-sm font-bold text-slate-700">Batal</button>
+          <button type="button" id="btnConfirmOk" class="py-3 bg-violet-700 hover:bg-violet-800 text-white rounded-xl text-sm font-bold">Ya, Lanjutkan</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const API_URL = import.meta.env.PUBLIC_API_URL || 'http://localhost:8787';
+    const PERAN_KELUARGA = ['Ayah', 'Ibu', 'Suami', 'Istri', 'Anak', 'Kakek', 'Nenek', 'Paman', 'Bibi', 'Saudara Kandung', 'Sepupu', 'Peserta'];
+
+    function formatRupiah(n: number) {
+      return 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+    }
+    function formatSelisih(n: number) {
+      return n < 0 ? '- ' + formatRupiah(Math.abs(n)) : formatRupiah(n);
+    }
+    function formatWaktu(value: string) {
+      const d = new Date(value);
+      if (isNaN(d.getTime())) return value || '-';
+      return d.toLocaleString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }) + ' WIB';
+    }
+    function escapeHtml(value: unknown) {
+      return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+
+    function initPerubahanPage() {
+      const root = document.getElementById('contentBox') as HTMLElement | null;
+      if (!root || root.dataset.initialized === '1') return;
+      root.dataset.initialized = '1';
+
+      const token = new URLSearchParams(window.location.search).get('token') || '';
+      const loadingBox = document.getElementById('loadingBox');
+      const errorBox = document.getElementById('errorBox');
+      const errorTitle = document.getElementById('errorTitle');
+      const errorMsg = document.getElementById('errorMsg');
+      const btnWaAdmin = document.getElementById('btnWaAdmin') as HTMLAnchorElement | null;
+
+      let pageData: any = null;
+      let members: any[] = [];
+      let existingState: Record<string, any> = {};
+      let confirmAction: (() => void) | null = null;
+      let sewaQty: Record<string, number> = {};
+      let sewaState: Record<string, any> = {};
+      let newSewaCards: any[] = [];
+      let currentDelta = 0;
+
+      function showError(title: string, message: string, kontakWa?: string) {
+        loadingBox?.classList.add('hidden');
+        root?.classList.add('hidden');
+        errorBox?.classList.remove('hidden');
+        if (errorTitle) errorTitle.textContent = title;
+        if (errorMsg) errorMsg.textContent = message;
+        if (btnWaAdmin && kontakWa) {
+          const phone = kontakWa.replace(/\D/g, '').replace(/^0/, '62');
+          const text = encodeURIComponent('Assalamu’alaikum admin, link perubahan pendaftaran saya sudah tidak berlaku. Mohon dibuatkan link baru. Terima kasih.');
+          btnWaAdmin.href = `https://wa.me/${phone}?text=${text}`;
+          btnWaAdmin.classList.remove('hidden');
+          btnWaAdmin.classList.add('inline-block');
+        }
+      }
+
+      function selectedJenis() {
+        const utama = (document.querySelector('input[name="jenisPerubahan"]:checked') as HTMLInputElement | null)?.value || 'peserta';
+        return utama === 'ubah_sewa' ? 'ubah_sewa' : 'tambah_edit_peserta';
+      }
+      function originalMember(a: any) {
+        return {
+          nama: a.nama || '',
+          peran: a.peran || '',
+          jenis_kelamin: a.jenis_kelamin || 'Ikhwan',
+          usia: String(a.usia ?? ''),
+          makan_dicover: Boolean(a.makan_dicover),
+        };
+      }
+      function initExistingState() {
+        existingState = {};
+        for (const a of pageData?.anggota || []) {
+          existingState[a.id] = { unlocked: false, removed: false, values: originalMember(a) };
+        }
+      }
+      function memberChanged(a: any) {
+        const st = existingState[a.id];
+        if (!st) return false;
+        const o = originalMember(a);
+        return ['nama', 'peran', 'jenis_kelamin', 'usia', 'makan_dicover'].some(
+          (k) => String(st.values[k] ?? '') !== String(o[k] ?? '')
+        );
+      }
+      function fieldChanged(a: any, key: string) {
+        const st = existingState[a.id];
+        if (!st) return false;
+        return String(st.values[key] ?? '') !== String(originalMember(a)[key] ?? '');
+      }
+      function showConfirm(title: string, bodyHtml: string, okLabel: string, action: () => void) {
+        const modal = document.getElementById('confirmModal');
+        const t = document.getElementById('confirmTitle');
+        const b = document.getElementById('confirmBody');
+        const ok = document.getElementById('btnConfirmOk');
+        if (t) t.textContent = title;
+        if (b) b.innerHTML = bodyHtml;
+        if (ok) ok.textContent = okLabel;
+        confirmAction = action;
+        modal?.classList.remove('hidden');
+        modal?.classList.add('flex');
+      }
+      function hideConfirm() {
+        const modal = document.getElementById('confirmModal');
+        modal?.classList.add('hidden');
+        modal?.classList.remove('flex');
+        confirmAction = null;
+      }
+      function katalogPaketSewa() {
+        // Hanya Paket A/B/C (kategori 'paket') yang ditampilkan/diajukan lewat link ini.
+        return (pageData?.katalog_sewa || []).filter((item: any) => item.kategori === 'paket');
+      }
+      function initSewaState() {
+        sewaQty = {};
+        sewaState = {};
+        newSewaCards = [];
+        const current = currentSewaMap();
+        for (const item of katalogPaketSewa()) {
+          sewaQty[item.id] = Number(current.get(item.id)?.qty || 0);
+          sewaState[item.id] = { unlocked: false, removed: false };
+        }
+      }
+      function finalSewaQty(addonId: string) {
+        const tambahan = newSewaCards
+          .filter((c) => c.addon_id === addonId)
+          .reduce((sum, c) => sum + Math.max(0, Number(c.qty || 0)), 0);
+        return Number(sewaQty[addonId] ?? currentSewaMap().get(addonId)?.qty ?? 0) + tambahan;
+      }
+      function tarif() { return pageData?.tarif_info || {}; }
+      function biayaUsia(usiaRaw: any, makanDicover = false) {
+        const usia = parseInt(usiaRaw, 10);
+        if (isNaN(usia)) return 0;
+        if (usia <= 5) {
+          if (Number(tarif().harga_balita || 0) > 0) return Number(tarif().harga_balita);
+          return makanDicover ? Number(tarif().harga_anak || 0) : 0;
+        }
+        if (usia <= 10) return Number(tarif().harga_anak || 0);
+        return Number(tarif().harga_per_orang || 0);
+      }
+      function currentSewaMap() {
+        const map = new Map<string, any>();
+        for (const item of pageData?.sewa_saat_ini || []) map.set(item.addon_id, item);
+        return map;
+      }
+      function katalogMap() {
+        const map = new Map<string, any>();
+        for (const item of pageData?.katalog_sewa || []) map.set(item.id, item);
+        return map;
+      }
+      function deltaSewaDariDesired(desired: Map<string, number>) {
+        const current = currentSewaMap();
+        const katalog = katalogMap();
+        let delta = 0;
+        const ids = new Set([...current.keys(), ...desired.keys()]);
+        ids.forEach((id) => {
+          const sebelum = current.get(id);
+          const qtySebelum = Number(sebelum?.qty || 0);
+          const qtySesudah = Number(desired.get(id) ?? qtySebelum);
+          const diff = qtySesudah - qtySebelum;
+          if (diff > 0) delta += diff * Number(katalog.get(id)?.harga || 0);
+          else if (diff < 0) delta += diff * (qtySebelum ? Math.round(Number(sebelum.subtotal || 0) / qtySebelum) : Number(katalog.get(id)?.harga || 0));
+        });
+        return delta;
+      }
+
+      function syncMembersFromDom() {
+        document.querySelectorAll('.member-card').forEach((card, idx) => {
+          if (!members[idx]) return;
+          const get = (selector: string) => card.querySelector(selector) as HTMLInputElement | HTMLSelectElement | null;
+          members[idx].nama = get('.input-nama')?.value || '';
+          members[idx].peran = get('.select-peran')?.value || (pageData?.grup?.tipe === 'keluarga' ? '' : 'Peserta');
+          members[idx].jenis_kelamin = get('.select-gender')?.value || 'Ikhwan';
+          members[idx].usia = get('.input-usia')?.value || '';
+          members[idx].catatan_medis = get('.input-medis')?.value || '';
+          members[idx].makan_dicover = Boolean((card.querySelector('.input-makan') as HTMLInputElement | null)?.checked);
+        });
+      }
+
+      function renderMembers() {
+        const container = document.getElementById('memberContainer');
+        if (!container) return;
+        const isKeluarga = pageData?.grup?.tipe === 'keluarga';
+        container.innerHTML = members.map((member, idx) => `
+          <div class="member-card p-4 rounded-2xl bg-emerald-50/60 border-2 border-emerald-200 space-y-3">
+            <div class="flex items-center justify-between gap-3">
+              <h3 class="text-sm font-extrabold text-slate-900">Peserta Baru ${idx + 1} <span class="ml-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider">Baru</span></h3>
+              <button type="button" data-remove-member="${idx}" class="text-xs font-bold text-rose-600">Batalkan</button>
+            </div>
+            <label class="block text-xs font-bold text-slate-700">Nama lengkap
+              <input class="input-nama mt-1 w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white" value="${escapeHtml(member.nama)}" placeholder="Nama peserta baru" />
+            </label>
+            <div class="grid grid-cols-2 gap-3">
+              ${isKeluarga ? `<label class="block text-xs font-bold text-slate-700">Peran
+                <select class="select-peran mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+                  <option value="">Pilih peran</option>
+                  ${PERAN_KELUARGA.map((peran) => `<option value="${peran}" ${member.peran === peran ? 'selected' : ''}>${peran}</option>`).join('')}
+                </select></label>` : ''}
+              <label class="block text-xs font-bold text-slate-700">Jenis kelamin
+                <select class="select-gender mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+                  <option value="Ikhwan" ${member.jenis_kelamin === 'Ikhwan' ? 'selected' : ''}>Ikhwan</option>
+                  <option value="Akhwat" ${member.jenis_kelamin === 'Akhwat' ? 'selected' : ''}>Akhwat</option>
+                </select></label>
+              <label class="block text-xs font-bold text-slate-700">Usia (tahun)
+                <input class="input-usia mt-1 w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white" type="number" min="0" max="120" value="${escapeHtml(member.usia)}" placeholder="Contoh: 8" />
+              </label>
+            </div>
+            <label class="block text-xs font-bold text-slate-700">Catatan medis / alergi (opsional)
+              <input class="input-medis mt-1 w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white" value="${escapeHtml(member.catatan_medis)}" placeholder="Kosongkan bila tidak ada" />
+            </label>
+            ${Number(tarif().harga_balita || 0) === 0 ? `<label class="flex items-start gap-2 text-xs text-slate-700 bg-white border border-slate-200 rounded-xl p-3">
+              <input type="checkbox" class="input-makan mt-0.5" ${member.makan_dicover ? 'checked' : ''} />
+              <span><strong>Cover jatah makan balita</strong><br /><span class="text-slate-500">Hanya berlaku usia 0-5 tahun. Bila dipilih, biaya mengikuti tarif anak.</span></span>
+            </label>` : ''}
+            <div class="flex justify-between text-xs"><span class="text-slate-500 font-semibold">Biaya peserta ini</span><strong>${formatRupiah(biayaUsia(member.usia, member.makan_dicover))}</strong></div>
+          </div>`).join('');
+
+        container.querySelectorAll('input, select').forEach((el) => el.addEventListener('input', () => { syncMembersFromDom(); updateSummary(); }));
+        container.querySelectorAll('[data-remove-member]').forEach((btn) => btn.addEventListener('click', () => {
+          syncMembersFromDom();
+          members.splice(Number((btn as HTMLElement).dataset.removeMember), 1);
+          renderMembers();
+          updateSummary();
+        }));
+      }
+
+      function renderSewa() {
+        const existingContainer = document.getElementById('existingSewaContainer');
+        const newContainer = document.getElementById('newSewaContainer');
+        if (!existingContainer || !newContainer) return;
+        const current = currentSewaMap();
+        const katalog = katalogPaketSewa();
+        const existingItems = katalog.filter((item: any) => Number(current.get(item.id)?.qty || 0) > 0);
+
+        existingContainer.innerHTML = existingItems.length ? existingItems.map((item: any) => {
+          const qtyAwal = Number(current.get(item.id)?.qty || 0);
+          const qty = Number(sewaQty[item.id] ?? qtyAwal);
+          const st = sewaState[item.id] || { unlocked: false, removed: false };
+          const changed = qty !== qtyAwal;
+          const info = `Harga katalog: <strong>${formatRupiah(item.harga)}</strong>${item.kapasitas ? ` • Kapasitas ${item.kapasitas} orang/paket` : ''}${item.stok != null ? ` • Stok katalog ${item.stok}` : ''}`;
+          if (st.removed) {
+            return `<div class="p-4 rounded-2xl bg-rose-50 border-2 border-rose-200 space-y-2" data-sewa-id="${item.id}">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <p class="text-sm font-extrabold text-rose-900 line-through">${escapeHtml(item.nama)} x${qtyAwal}</p>
+                  <p class="text-xs text-rose-700">${escapeHtml(item.deskripsi || item.fasilitas || '')}</p>
+                  <p class="text-[11px] font-bold text-rose-700 mt-1">Akan dikurangi/dihapus setelah admin menyetujui.</p>
+                </div>
+                <button type="button" data-cancel-remove-sewa="${item.id}" class="shrink-0 px-3 py-2 bg-white border border-rose-300 text-rose-700 rounded-xl text-xs font-bold">Batalkan Pengurangan</button>
+              </div>
+            </div>`;
+          }
+          if (!st.unlocked) {
+            return `<div class="p-4 rounded-2xl ${changed ? 'bg-amber-50 border-2 border-amber-300' : 'bg-slate-50 border border-slate-200'} space-y-2" data-sewa-id="${item.id}">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <p class="text-sm font-extrabold text-slate-900">${escapeHtml(item.nama)} x${qty} <span class="ml-1 px-2 py-0.5 rounded-full bg-slate-700 text-white text-[10px] font-black uppercase tracking-wider">Sudah Disewa</span>${changed ? ' <span class="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black uppercase tracking-wider">Diubah</span>' : ''}</p>
+                  <p class="text-xs text-slate-500">${escapeHtml(item.deskripsi || item.fasilitas || '')}</p>
+                  <p class="text-[11px] text-slate-500 mt-1">Jumlah saat ini: <strong>${qtyAwal}</strong>${changed ? ` • Jumlah diajukan: <strong>${qty}</strong>` : ''} • ${info}</p>
+                </div>
+                <div class="flex gap-2 shrink-0">
+                  <button type="button" data-edit-sewa="${item.id}" class="px-3 py-2 bg-violet-700 hover:bg-violet-800 text-white rounded-xl text-xs font-bold">Edit</button>
+                  <button type="button" data-remove-sewa="${item.id}" class="px-3 py-2 bg-white border border-rose-300 text-rose-700 rounded-xl text-xs font-bold">Kurangi</button>
+                </div>
+              </div>
+            </div>`;
+          }
+          return `<div class="p-4 rounded-2xl bg-violet-50/60 border-2 border-violet-300 space-y-3" data-sewa-id="${item.id}">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <h3 class="text-sm font-extrabold text-slate-900">Edit ${escapeHtml(item.nama)} yang Sudah Disewa</h3>
+                <p class="text-xs text-slate-500">${escapeHtml(item.deskripsi || item.fasilitas || '')}</p>
+                <p class="text-[11px] text-slate-500 mt-1">Jumlah awal: <strong>${qtyAwal}</strong> • ${info}</p>
+                ${changed ? `<p class="text-[11px] font-bold text-amber-800 mt-1">Berubah: ${qtyAwal} → ${qty}</p>` : ''}
+              </div>
+              <label class="shrink-0 text-[10px] font-bold text-slate-500 uppercase">Jumlah akhir
+                <input data-sewa-qty="${item.id}" type="number" min="0" max="20" value="${qty}" class="mt-1 w-20 border rounded-xl px-3 py-2.5 text-center text-sm font-bold ${changed ? 'border-amber-500 bg-amber-50 ring-2 ring-amber-200' : 'border-slate-300 bg-white'}" />
+              </label>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" data-cancel-edit-sewa="${item.id}" class="py-2.5 border border-slate-300 bg-white rounded-xl text-xs font-bold text-slate-700">Batalkan</button>
+              <button type="button" data-done-edit-sewa="${item.id}" class="py-2.5 bg-violet-700 hover:bg-violet-800 text-white rounded-xl text-xs font-bold">Selesai Edit</button>
+            </div>
+          </div>`;
+        }).join('') : '<p class="text-xs text-slate-400 italic">Belum ada paket sewa yang lunas. Tambah paket lewat tombol di bawah.</p>';
+
+        newContainer.innerHTML = newSewaCards.map((card, idx) => {
+          const item = katalog.find((k: any) => k.id === card.addon_id) || katalog[0] || {};
+          return `<div class="p-4 rounded-2xl bg-emerald-50/60 border-2 border-emerald-200 space-y-3" data-new-sewa-idx="${idx}">
+            <div class="flex items-center justify-between gap-3">
+              <h3 class="text-sm font-extrabold text-slate-900">Paket Baru ${idx + 1} <span class="ml-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider">Baru</span></h3>
+              <button type="button" data-remove-new-sewa="${idx}" class="text-xs font-bold text-rose-600">Batalkan</button>
+            </div>
+            <div class="grid grid-cols-[1fr_auto] gap-3 items-end">
+              <label class="block text-xs font-bold text-slate-700">Pilih paket
+                <select data-new-sewa-select="${idx}" class="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+                  ${katalog.map((k: any) => `<option value="${k.id}" ${card.addon_id === k.id ? 'selected' : ''}>${escapeHtml(k.nama)} — ${formatRupiah(k.harga)}${k.kapasitas ? ` • Kapasitas ${k.kapasitas} orang` : ''}</option>`).join('')}
+                </select>
+              </label>
+              <label class="block text-xs font-bold text-slate-700">Jumlah
+                <input data-new-sewa-qty="${idx}" type="number" min="1" max="20" value="${Number(card.qty || 1)}" class="mt-1 w-20 border border-slate-300 rounded-xl px-3 py-2.5 text-center text-sm font-bold bg-white" />
+              </label>
+            </div>
+            <p class="text-[11px] text-slate-500">${escapeHtml(item.deskripsi || item.fasilitas || '')}</p>
+            <div class="flex justify-between text-xs"><span class="text-slate-500 font-semibold">Biaya tambahan ini</span><strong>${formatRupiah(Number(item.harga || 0) * Math.max(0, Number(card.qty || 0)))}</strong></div>
+          </div>`;
+        }).join('');
+        document.getElementById('noNewSewa')?.classList.toggle('hidden', newSewaCards.length > 0);
+
+        existingContainer.querySelectorAll('[data-edit-sewa]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.editSewa || '';
+          const item = katalog.find((k: any) => k.id === id);
+          if (!item) return;
+          const qtyAwal = Number(current.get(id)?.qty || 0);
+          showConfirm(
+            'Edit Paket yang Sudah Disewa?',
+            `<p>Anda akan mengubah <strong>${escapeHtml(item.nama)}</strong> yang sudah disewa sebanyak <strong>${qtyAwal}</strong> paket.</p>
+             <p>Paket ini sudah terdaftar/lunas. Pastikan perubahan memang disengaja agar paket yang sudah disewa tidak terganggu. Perubahan hanya berlaku setelah admin memeriksa stok/kapasitas dan menyetujui.</p>`,
+            'Ya, Buka Edit',
+            () => { sewaState[id].unlocked = true; renderSewa(); updateSummary(); }
+          );
+        }));
+        existingContainer.querySelectorAll('[data-remove-sewa]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.removeSewa || '';
+          const item = katalog.find((k: any) => k.id === id);
+          if (!item) return;
+          const qtyAwal = Number(current.get(id)?.qty || 0);
+          const subtotal = Number(current.get(id)?.subtotal || 0);
+          showConfirm(
+            'Kurangi Paket yang Sudah Disewa?',
+            `<p>Paket <strong>${escapeHtml(item.nama)}</strong> sebanyak <strong>${qtyAwal}</strong> akan diajukan untuk dikurangi/dihapus dari sewa Anda.</p>
+             <p>Setelah admin menyetujui, paket ini tidak lagi disewakan untuk grup Anda. Selisih biaya ${formatRupiah(subtotal)} dicatat sebagai refund/saldo kredit menunggu keputusan admin.</p>`,
+            'Ya, Kurangi',
+            () => { sewaState[id].removed = true; sewaState[id].unlocked = false; sewaQty[id] = 0; renderSewa(); updateSummary(); }
+          );
+        }));
+        existingContainer.querySelectorAll('[data-cancel-remove-sewa]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.cancelRemoveSewa || '';
+          sewaState[id].removed = false;
+          sewaQty[id] = Number(current.get(id)?.qty || 0);
+          renderSewa(); updateSummary();
+        }));
+        existingContainer.querySelectorAll('[data-cancel-edit-sewa]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.cancelEditSewa || '';
+          sewaQty[id] = Number(current.get(id)?.qty || 0);
+          sewaState[id].unlocked = false;
+          renderSewa(); updateSummary();
+        }));
+        existingContainer.querySelectorAll('[data-done-edit-sewa]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.doneEditSewa || '';
+          sewaState[id].unlocked = false;
+          renderSewa(); updateSummary();
+        }));
+        existingContainer.querySelectorAll('[data-sewa-qty]').forEach((input) => input.addEventListener('input', () => {
+          const el = input as HTMLInputElement;
+          const id = el.dataset.sewaQty || '';
+          sewaQty[id] = Math.max(0, Math.min(20, parseInt(el.value, 10) || 0));
+          const changed = sewaQty[id] !== Number(current.get(id)?.qty || 0);
+          el.classList.toggle('border-amber-500', changed);
+          el.classList.toggle('bg-amber-50', changed);
+          el.classList.toggle('ring-2', changed);
+          el.classList.toggle('ring-amber-200', changed);
+          el.classList.toggle('border-slate-300', !changed);
+          el.classList.toggle('bg-white', !changed);
+          updateSummary();
+        }));
+        newContainer.querySelectorAll('[data-new-sewa-select]').forEach((el) => el.addEventListener('change', () => {
+          const idx = Number((el as HTMLElement).dataset.newSewaSelect);
+          if (newSewaCards[idx]) newSewaCards[idx].addon_id = (el as HTMLSelectElement).value;
+          renderSewa(); updateSummary();
+        }));
+        newContainer.querySelectorAll('[data-new-sewa-qty]').forEach((el) => el.addEventListener('input', () => {
+          const idx = Number((el as HTMLElement).dataset.newSewaQty);
+          if (newSewaCards[idx]) newSewaCards[idx].qty = Math.max(0, Math.min(20, parseInt((el as HTMLInputElement).value, 10) || 0));
+          updateSummary();
+        }));
+        newContainer.querySelectorAll('[data-remove-new-sewa]').forEach((btn) => btn.addEventListener('click', () => {
+          newSewaCards.splice(Number((btn as HTMLElement).dataset.removeNewSewa), 1);
+          renderSewa(); updateSummary();
+        }));
+      }
+
+      function renderExisting() {
+        const container = document.getElementById('existingMemberContainer');
+        if (!container) return;
+        const isKeluarga = pageData?.grup?.tipe === 'keluarga';
+        const hl = (a: any, key: string) =>
+          fieldChanged(a, key) ? 'border-amber-500 bg-amber-50 ring-2 ring-amber-200' : 'border-slate-300 bg-white';
+        const changedBadge = (a: any, key: string) =>
+          fieldChanged(a, key) ? ' <span class="text-[10px] font-black uppercase text-amber-700">Berubah</span>' : '';
+        container.innerHTML = (pageData?.anggota || []).map((a: any) => {
+          const st = existingState[a.id] || { unlocked: false, removed: false, values: originalMember(a) };
+          const v = st.values;
+          if (st.removed) {
+            return `<div class="p-4 rounded-2xl bg-rose-50 border-2 border-rose-200 space-y-2" data-existing-id="${a.id}">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <p class="text-sm font-extrabold text-rose-900 line-through">${escapeHtml(a.nama)}</p>
+                  <p class="text-xs text-rose-700">${escapeHtml(a.nomor_peserta || '-')} • ${escapeHtml(a.peran)} • ${a.usia} th • ${escapeHtml(a.jenis_kelamin)}</p>
+                  <p class="text-[11px] font-bold text-rose-700 mt-1">Akan dikurangi setelah admin menyetujui.</p>
+                </div>
+                <button type="button" data-cancel-remove="${a.id}" class="shrink-0 px-3 py-2 bg-white border border-rose-300 text-rose-700 rounded-xl text-xs font-bold">Batalkan Pengurangan</button>
+              </div>
+            </div>`;
+          }
+          if (!st.unlocked) {
+            const changed = memberChanged(a);
+            return `<div class="p-4 rounded-2xl ${changed ? 'bg-amber-50 border-2 border-amber-300' : 'bg-slate-50 border border-slate-200'} space-y-2" data-existing-id="${a.id}">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <p class="text-sm font-extrabold text-slate-900">${escapeHtml(v.nama)} <span class="ml-1 px-2 py-0.5 rounded-full bg-slate-700 text-white text-[10px] font-black uppercase tracking-wider">Terdaftar</span>${changed ? ' <span class="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black uppercase tracking-wider">Diubah</span>' : ''}</p>
+                  <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(a.nomor_peserta || '-')} • ${escapeHtml(v.peran)} • ${escapeHtml(v.usia)} th • ${escapeHtml(v.jenis_kelamin)}</p>
+                  ${changed ? `<p class="text-[11px] text-amber-800 mt-1">Data awal: ${escapeHtml(a.nama)} (${escapeHtml(a.peran)}, ${a.usia} th, ${escapeHtml(a.jenis_kelamin)})</p>` : ''}
+                </div>
+                <div class="flex gap-2 shrink-0">
+                  <button type="button" data-edit-existing="${a.id}" class="px-3 py-2 bg-violet-700 hover:bg-violet-800 text-white rounded-xl text-xs font-bold">Edit</button>
+                  <button type="button" data-remove-existing="${a.id}" class="px-3 py-2 bg-white border border-rose-300 text-rose-700 rounded-xl text-xs font-bold">Kurangi</button>
+                </div>
+              </div>
+            </div>`;
+          }
+          return `<div class="p-4 rounded-2xl bg-violet-50/60 border-2 border-violet-300 space-y-3" data-existing-id="${a.id}">
+            <div class="flex items-center justify-between gap-3">
+              <h3 class="text-sm font-extrabold text-slate-900">Edit Data Terdaftar</h3>
+              <span class="text-[11px] font-bold text-slate-500">${escapeHtml(a.nomor_peserta || '-')}</span>
+            </div>
+            <p class="text-[11px] text-slate-500">Data awal: <strong>${escapeHtml(a.nama)}</strong> (${escapeHtml(a.peran)}, ${a.usia} th, ${escapeHtml(a.jenis_kelamin)}). Periksa ejaan sebelum menyimpan.</p>
+            <label class="block text-xs font-bold text-slate-700">Nama lengkap${changedBadge(a, 'nama')}
+              <input data-existing-field="nama" class="mt-1 w-full border rounded-xl px-3.5 py-2.5 text-sm ${hl(a, 'nama')}" value="${escapeHtml(v.nama)}" />
+            </label>
+            <div class="grid grid-cols-2 gap-3">
+              ${isKeluarga ? `<label class="block text-xs font-bold text-slate-700">Peran${changedBadge(a, 'peran')}
+                <select data-existing-field="peran" class="mt-1 w-full border rounded-xl px-3 py-2.5 text-sm ${hl(a, 'peran')}">
+                  <option value="">Pilih peran</option>
+                  ${PERAN_KELUARGA.map((peran) => `<option value="${peran}" ${v.peran === peran ? 'selected' : ''}>${peran}</option>`).join('')}
+                </select></label>` : ''}
+              <label class="block text-xs font-bold text-slate-700">Jenis kelamin${changedBadge(a, 'jenis_kelamin')}
+                <select data-existing-field="jenis_kelamin" class="mt-1 w-full border rounded-xl px-3 py-2.5 text-sm ${hl(a, 'jenis_kelamin')}">
+                  <option value="Ikhwan" ${v.jenis_kelamin === 'Ikhwan' ? 'selected' : ''}>Ikhwan</option>
+                  <option value="Akhwat" ${v.jenis_kelamin === 'Akhwat' ? 'selected' : ''}>Akhwat</option>
+                </select></label>
+              <label class="block text-xs font-bold text-slate-700">Usia (tahun)${changedBadge(a, 'usia')}
+                <input data-existing-field="usia" type="number" min="0" max="120" class="mt-1 w-full border rounded-xl px-3.5 py-2.5 text-sm ${hl(a, 'usia')}" value="${escapeHtml(v.usia)}" />
+              </label>
+            </div>
+            ${Number(tarif().harga_balita || 0) === 0 ? `<label class="flex items-start gap-2 text-xs text-slate-700 bg-white border border-slate-200 rounded-xl p-3">
+              <input type="checkbox" data-existing-field="makan_dicover" class="mt-0.5" ${v.makan_dicover ? 'checked' : ''} />
+              <span><strong>Cover jatah makan balita</strong>${changedBadge(a, 'makan_dicover')}<br /><span class="text-slate-500">Hanya berlaku usia 0-5 tahun. Bila dipilih, biaya mengikuti tarif anak.</span></span>
+            </label>` : ''}
+            <div class="flex justify-between text-xs"><span class="text-slate-500 font-semibold">Biaya setelah edit</span><strong>${formatRupiah(biayaUsia(v.usia, v.makan_dicover))}</strong></div>
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" data-cancel-edit="${a.id}" class="py-2.5 border border-slate-300 bg-white rounded-xl text-xs font-bold text-slate-700">Batalkan</button>
+              <button type="button" data-done-edit="${a.id}" class="py-2.5 bg-violet-700 hover:bg-violet-800 text-white rounded-xl text-xs font-bold">Selesai Edit</button>
+            </div>
+          </div>`;
+        }).join('');
+
+        container.querySelectorAll('[data-edit-existing]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.editExisting || '';
+          const a = (pageData?.anggota || []).find((x: any) => x.id === id);
+          if (!a) return;
+          showConfirm(
+            'Edit Data yang Sudah Terdaftar?',
+            `<p>Anda akan mengubah data <strong>${escapeHtml(a.nama)}</strong> (${escapeHtml(a.nomor_peserta || '-')}, ${escapeHtml(a.peran)}, ${a.usia} th, ${escapeHtml(a.jenis_kelamin)}).</p>
+             <p>Data ini sudah terdaftar. Pastikan perubahan memang disengaja dan ejaannya benar, bukan salah ketik. Perubahan hanya berlaku setelah admin memeriksa dan menyetujui.</p>`,
+            'Ya, Buka Edit',
+            () => { existingState[id].unlocked = true; renderExisting(); updateSummary(); }
+          );
+        }));
+        container.querySelectorAll('[data-remove-existing]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.removeExisting || '';
+          const a = (pageData?.anggota || []).find((x: any) => x.id === id);
+          if (!a) return;
+          const biaya = biayaUsia(a.usia, Boolean(a.makan_dicover));
+          showConfirm(
+            'Kurangi Peserta Terdaftar?',
+            `<p>Peserta <strong>${escapeHtml(a.nama)}</strong> (${escapeHtml(a.nomor_peserta || '-')}, ${escapeHtml(a.peran)}, ${a.usia} th) akan diajukan untuk dikurangi dari pendaftaran.</p>
+             <p>Setelah admin menyetujui, peserta ini terhapus dari daftar dan QR-nya tidak berlaku. Selisih biaya ${formatRupiah(biaya)} dicatat sebagai refund/saldo kredit menunggu keputusan admin.</p>`,
+            'Ya, Kurangi',
+            () => { existingState[id].removed = true; existingState[id].unlocked = false; renderExisting(); updateSummary(); }
+          );
+        }));
+        container.querySelectorAll('[data-cancel-remove]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.cancelRemove || '';
+          existingState[id].removed = false;
+          renderExisting();
+          updateSummary();
+        }));
+        container.querySelectorAll('[data-cancel-edit]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.cancelEdit || '';
+          const a = (pageData?.anggota || []).find((x: any) => x.id === id);
+          if (a) existingState[id].values = originalMember(a);
+          existingState[id].unlocked = false;
+          renderExisting();
+          updateSummary();
+        }));
+        container.querySelectorAll('[data-done-edit]').forEach((btn) => btn.addEventListener('click', () => {
+          const id = (btn as HTMLElement).dataset.doneEdit || '';
+          existingState[id].unlocked = false;
+          renderExisting();
+          updateSummary();
+        }));
+        container.querySelectorAll('[data-existing-field]').forEach((el) => el.addEventListener('input', () => {
+          const card = (el as HTMLElement).closest('[data-existing-id]') as HTMLElement | null;
+          const id = card?.dataset.existingId || '';
+          const field = (el as HTMLElement).dataset.existingField || '';
+          if (!existingState[id] || !field) return;
+          existingState[id].values[field] = field === 'makan_dicover' ? (el as HTMLInputElement).checked : (el as HTMLInputElement).value;
+          updateSummary();
+          // Perbarui highlight tanpa kehilangan fokus: cukup kelas border.
+          const a = (pageData?.anggota || []).find((x: any) => x.id === id);
+          if (a && field !== 'makan_dicover') {
+            const changed = fieldChanged(a, field);
+            el.classList.toggle('border-amber-500', changed);
+            el.classList.toggle('bg-amber-50', changed);
+            el.classList.toggle('ring-2', changed);
+            el.classList.toggle('ring-amber-200', changed);
+            el.classList.toggle('border-slate-300', !changed);
+            el.classList.toggle('bg-white', !changed);
+          }
+        }));
+      }
+
+      function pesertaChanges() {
+        syncMembersFromDom();
+        const added = members.filter((m) => String(m.nama || '').trim() !== '' || String(m.usia || '').trim() !== '' || String(m.peran || '').trim() !== '');
+        const edited: any[] = [];
+        const removed: any[] = [];
+        for (const a of pageData?.anggota || []) {
+          const st = existingState[a.id];
+          if (!st) continue;
+          if (st.removed) removed.push(a);
+          else if (memberChanged(a)) edited.push({ anggota: a, values: { ...st.values } });
+        }
+        return { added, edited, removed };
+      }
+
+      function validatePesertaChanges(): string | null {
+        const { added, edited, removed } = pesertaChanges();
+        const isKeluarga = pageData?.grup?.tipe === 'keluarga';
+        const cekOrang = (namaRaw: any, peranRaw: any, gender: any, usiaRaw: any, label: string) => {
+          const nama = String(namaRaw || '').trim().replace(/\s+/g, ' ');
+          const usia = parseInt(usiaRaw, 10);
+          const peran = isKeluarga ? String(peranRaw || '').trim() : 'Peserta';
+          if (nama.length < 3) return `Nama ${label} wajib diisi minimal 3 karakter.`;
+          if (!Number.isInteger(usia) || usia < 0 || usia > 120) return `Usia ${label} (${nama}) wajib diisi 0-120 tahun.`;
+          if (!['Ikhwan', 'Akhwat'].includes(gender)) return `Jenis kelamin ${label} (${nama}) wajib dipilih.`;
+          if (isKeluarga && !PERAN_TAMBAH_KELUARGA.includes(peran)) return `Peran ${label} (${nama}) wajib dipilih.`;
+          if (['Ayah', 'Suami', 'Kakek', 'Paman'].includes(peran) && gender !== 'Ikhwan') return `Peran ${peran} untuk ${nama} harus berjenis kelamin Ikhwan.`;
+          if (['Ibu', 'Istri', 'Nenek', 'Bibi'].includes(peran) && gender !== 'Akhwat') return `Peran ${peran} untuk ${nama} harus berjenis kelamin Akhwat.`;
+          return null;
+        };
+        for (let i = 0; i < added.length; i++) {
+          const m = added[i];
+          const err = cekOrang(m.nama, m.peran, m.jenis_kelamin, m.usia, `peserta baru ke-${i + 1}`);
+          if (err) return err;
+        }
+        for (const e of edited) {
+          const err = cekOrang(e.values.nama, e.values.peran, e.values.jenis_kelamin, e.values.usia, `peserta terdaftar ${e.anggota.nama}`);
+          if (err) return err;
+        }
+        const removedIds = new Set(removed.map((a: any) => a.id));
+        const editedMap = new Map(edited.map((e: any) => [e.anggota.id, e.values]));
+        const roster = [
+          ...(pageData?.anggota || [])
+            .filter((a: any) => !removedIds.has(a.id))
+            .map((a: any) => {
+              const v = editedMap.get(a.id);
+              return { nama: v?.nama ?? a.nama, peran: isKeluarga ? (v?.peran ?? a.peran) : 'Peserta' };
+            }),
+          ...added.map((m: any) => ({ nama: m.nama, peran: isKeluarga ? m.peran : 'Peserta' })),
+        ];
+        const seen = new Set<string>();
+        for (const o of roster) {
+          const kunci = `${String(o.nama).trim().toLowerCase().replace(/\s+/g, ' ')}|${String(o.peran).trim().toLowerCase()}`;
+          if (seen.has(kunci)) return `Nama "${String(o.nama).trim()}" dengan peran ${o.peran} sudah ada dalam grup ini. Periksa kembali agar tidak terjadi data ganda.`;
+          seen.add(kunci);
+        }
+        const minimal = isKeluarga ? 2 : 1;
+        if (roster.length < minimal) {
+          return isKeluarga
+            ? 'Pendaftaran keluarga harus menyisakan minimal 2 peserta. Kurangi pilihan pengurangan atau hubungi admin.'
+            : 'Minimal 1 peserta harus tersisa dalam pendaftaran.';
+        }
+        if (added.length === 0 && edited.length === 0 && removed.length === 0) {
+          return 'Belum ada perubahan peserta. Tambah peserta baru, edit data terdaftar, atau kurangi peserta terlebih dahulu.';
+        }
+        return null;
+      }
+
+      function ringkasanPerubahan(): string[] {
+        const jenis = selectedJenis();
+        if (jenis === 'ubah_sewa') {
+          const current = currentSewaMap();
+          const lines: string[] = [];
+          for (const item of katalogPaketSewa()) {
+            const sebelum = Number(current.get(item.id)?.qty || 0);
+            const sesudah = finalSewaQty(item.id);
+            if (sebelum !== sesudah) lines.push(`${item.nama}: ${sebelum} → ${sesudah}`);
+          }
+          return lines;
+        }
+        const { added, edited, removed } = pesertaChanges();
+        const label = (nama: any, peran: any, usia: any, gender: any) => `${String(nama || '').trim()} (${peran}, ${usia} th, ${gender})`;
+        return [
+          ...added.map((m: any) => `Tambah peserta baru: ${label(m.nama, pageData?.grup?.tipe === 'keluarga' ? m.peran : 'Peserta', m.usia, m.jenis_kelamin)}`),
+          ...edited.map((e: any) => `Edit peserta: ${label(e.anggota.nama, e.anggota.peran, e.anggota.usia, e.anggota.jenis_kelamin)} → ${label(e.values.nama, pageData?.grup?.tipe === 'keluarga' ? e.values.peran : 'Peserta', e.values.usia, e.values.jenis_kelamin)}`),
+          ...removed.map((a: any) => `Kurangi peserta: ${label(a.nama, a.peran, a.usia, a.jenis_kelamin)}`),
+        ];
+      }
+
+      function hitungDelta() {
+        const jenis = selectedJenis();
+        if (jenis === 'ubah_sewa') {
+          const desired = new Map<string, number>();
+          for (const item of katalogPaketSewa()) desired.set(item.id, finalSewaQty(item.id));
+          return deltaSewaDariDesired(desired);
+        }
+        const { added, edited, removed } = pesertaChanges();
+        let delta = 0;
+        for (const m of added) delta += biayaUsia(m.usia, m.makan_dicover);
+        for (const e of edited) {
+          delta += biayaUsia(e.values.usia, e.values.makan_dicover) - biayaUsia(e.anggota.usia, Boolean(e.anggota.makan_dicover));
+        }
+        for (const a of removed) delta -= biayaUsia(a.usia, Boolean(a.makan_dicover));
+        return delta;
+      }
+
+      function updateSummary() {
+        const jenis = selectedJenis();
+        document.getElementById('sectionPeserta')?.classList.toggle('hidden', jenis === 'ubah_sewa');
+        document.getElementById('sectionSewa')?.classList.toggle('hidden', jenis !== 'ubah_sewa');
+        document.getElementById('noNewMember')?.classList.toggle('hidden', members.length > 0);
+        document.querySelectorAll('.choice-card').forEach((card) => {
+          const input = card.querySelector('input') as HTMLInputElement | null;
+          card.classList.toggle('border-violet-600', Boolean(input?.checked));
+          card.classList.toggle('bg-violet-50', Boolean(input?.checked));
+          card.classList.toggle('border-slate-200', !input?.checked);
+        });
+        const kapasitasOk = true;
+        currentDelta = hitungDelta();
+        const totalBayar = Math.max(currentDelta, 0);
+        const refund = Math.max(-currentDelta, 0);
+        const txtTotal = document.getElementById('txtTotal');
+        const txtLabel = document.getElementById('txtTotalLabel');
+        const txtInfo = document.getElementById('txtDeltaInfo');
+        if (txtTotal) txtTotal.textContent = formatRupiah(totalBayar || refund);
+        if (txtLabel) txtLabel.textContent = refund > 0 ? 'Selisih menguntungkan peserta' : 'Total yang harus ditransfer';
+        if (txtInfo) txtInfo.textContent = `Selisih perubahan: ${formatSelisih(currentDelta)}`;
+        document.getElementById('bankBox')?.classList.toggle('hidden', totalBayar <= 0);
+        document.getElementById('proofBox')?.classList.toggle('hidden', totalBayar <= 0);
+        document.getElementById('btnCopyTotal')?.classList.toggle('hidden', totalBayar <= 0);
+        document.getElementById('refundInfo')?.classList.toggle('hidden', refund <= 0);
+        const ringkasan = ringkasanPerubahan();
+        const list = document.getElementById('ringkasanList');
+        if (list) list.innerHTML = ringkasan.map((r) => `<li>${escapeHtml(r)}</li>`).join('');
+        document.getElementById('ringkasanKosong')?.classList.toggle('hidden', ringkasan.length > 0);
+        const kapasitasInfo = document.getElementById('kapasitasSewaInfo');
+        if (kapasitasInfo) {
+          if (jenis === 'ubah_sewa') {
+            const totalKapasitas = katalogPaketSewa().reduce((sum: number, item: any) => sum + finalSewaQty(item.id) * Number(item.kapasitas || 0), 0);
+            const jumlahPeserta = (pageData?.anggota || []).length;
+            const kurang = totalKapasitas > 0 && jumlahPeserta > 0 && totalKapasitas < jumlahPeserta;
+            kapasitasInfo.textContent = kurang
+              ? `Perhatian kapasitas: total kapasitas paket yang diajukan ${totalKapasitas} orang, sedangkan peserta terdaftar ${jumlahPeserta} orang. Admin akan memeriksa kecukupan kapasitas sebelum menyetujui.`
+              : '';
+            kapasitasInfo.classList.toggle('hidden', !kurang);
+          } else {
+            kapasitasInfo.classList.add('hidden');
+          }
+        }
+        const btn = document.getElementById('btnSubmit') as HTMLButtonElement | null;
+        if (btn) btn.disabled = !kapasitasOk;
+      }
+
+      function statusBannerHtml(request: any) {
+        const map: Record<string, any> = {
+          menunggu_pengisian: { cls: 'bg-violet-50 border-violet-200 text-violet-900', title: 'Pilih Satu Perubahan', body: 'Link ini berisi dua pilihan: tambah atau edit peserta, dan tambah atau edit paket sewa. Isi satu pengajuan sebelum link kedaluwarsa.' },
+          menunggu_verifikasi: { cls: 'bg-sky-50 border-sky-200 text-sky-900', title: 'Menunggu Verifikasi Admin', body: 'Pengajuan sudah terkirim. Data utama belum berubah. Admin akan memeriksa data, stok/kapasitas, dan bukti pembayaran.' },
+          lunas: { cls: 'bg-emerald-50 border-emerald-200 text-emerald-900', title: 'Perubahan Disetujui', body: request.refund_status === 'menunggu_keputusan_admin' ? 'Perubahan sudah diterapkan. Selisih refund/saldo kredit masih menunggu keputusan admin.' : 'Perubahan sudah diterapkan ke data pendaftaran.' },
+          ditolak: { cls: 'bg-rose-50 border-rose-200 text-rose-900', title: 'Pengajuan Ditolak', body: 'Lihat alasan admin di bawah. Bila hanya bukti yang bermasalah, unggah bukti baru selama link belum kedaluwarsa.' },
+          kedaluwarsa: { cls: 'bg-slate-100 border-slate-300 text-slate-800', title: 'Link Kedaluwarsa', body: 'Link perubahan berlaku 12 jam dan sudah tidak dapat digunakan. Silakan meminta link baru dari admin.' },
+          dibatalkan: { cls: 'bg-slate-100 border-slate-300 text-slate-800', title: 'Link Dibatalkan', body: 'Link ini sudah dibatalkan karena ada link baru atau keputusan admin. Silakan meminta link baru dari admin bila masih perlu.' },
+        };
+        const item = map[request.status] || map.menunggu_pengisian;
+        return `<div class="${item.cls}"><h1 class="text-lg font-extrabold">${item.title}</h1><p class="text-sm leading-relaxed mt-1">${item.body}</p></div>`;
+      }
+
+      function renderPage() {
+        const { request, grup, anggota, tarif_info, bank_info } = pageData;
+        const banner = document.getElementById('statusBanner');
+        if (banner) {
+          banner.className = 'rounded-3xl p-6 border shadow-xs ' + (statusBannerHtml(request).match(/class="([^"]+)"/)?.[1] || '');
+          banner.innerHTML = statusBannerHtml(request).replace(/^<div class="[^"]+">/, '').replace(/<\/div>$/, '');
+        }
+        const setText = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        setText('txtPicNama', grup.pic_nama || '-');
+        setText('txtGrupInfo', `${grup.nomor_grup || '-'} • ${grup.tipe === 'keluarga' ? 'Keluarga' : 'Non-Keluarga'} • ${anggota.length} peserta terdaftar`);
+        setText('txtExpires', formatWaktu(request.expires_at));
+        setText('txtTarifBalita', Number(tarif_info.harga_balita || 0) > 0 ? formatRupiah(tarif_info.harga_balita) : 'GRATIS');
+        setText('txtTarifAnak', formatRupiah(tarif_info.harga_anak));
+        setText('txtTarifDewasa', formatRupiah(tarif_info.harga_per_orang));
+        setText('txtBank', bank_info.bank || '-');
+        setText('txtNoRek', bank_info.nomor_rekening || '-');
+        setText('txtAtasNama', bank_info.atas_nama || '-');
+
+        const existing = document.getElementById('existingMembers');
+        if (existing) existing.innerHTML = anggota.map((a: any) => `<span class="px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">${escapeHtml(a.nama)} (${escapeHtml(a.peran)}, ${a.usia} th)</span>`).join('');
+        const existingSewa = document.getElementById('existingSewa');
+        if (existingSewa) {
+          const paketSaatIni = (pageData.sewa_saat_ini || []).filter((item: any) => item.kategori === 'paket');
+          existingSewa.innerHTML = paketSaatIni.length
+            ? paketSaatIni.map((item: any) => `<div class="flex justify-between gap-3"><span>${escapeHtml(item.nama_item)} x${item.qty}</span><strong>${formatRupiah(item.subtotal)}</strong></div>`).join('')
+            : '<p class="italic text-slate-400">Belum ada paket sewa yang lunas.</p>';
+        }
+
+        const form = document.getElementById('formPerubahan');
+        const submitted = document.getElementById('submittedBox');
+        if (request.can_submit) {
+          form?.classList.remove('hidden');
+          submitted?.classList.add('hidden');
+          initExistingState();
+          initSewaState();
+          renderExisting();
+          renderMembers();
+          renderSewa();
+          updateSummary();
+        } else {
+          form?.classList.add('hidden');
+          if (request.submitted_at || request.status === 'ditolak') {
+            submitted?.classList.remove('hidden');
+            setText('submittedJenis', request.jenis_label || 'Perubahan');
+            const ringkasan = request.snapshot_after?.ringkasan || (pageData.items || []).map((item: any) => `${item.nama} (${item.peran}, ${item.usia} th)`);
+            const list = document.getElementById('submittedItems');
+            if (list) list.innerHTML = ringkasan.length ? ringkasan.map((r: string) => `<li>${escapeHtml(r)}</li>`).join('') : '<li>Pengajuan terkirim.</li>';
+            setText('submittedDelta', formatSelisih(Number(request.delta_total || 0)));
+            setText('submittedTotal', formatRupiah(request.total || 0));
+            const refundRow = document.getElementById('submittedRefundRow');
+            if (Number(request.refund_nominal || 0) > 0) {
+              refundRow?.classList.remove('hidden');
+              refundRow?.classList.add('flex');
+              setText('submittedRefund', `${formatRupiah(request.refund_nominal)} (${request.status === 'ditolak' ? 'calon refund dibatalkan' : request.status === 'lunas' && request.refund_status === 'menunggu_keputusan_admin' ? 'menunggu keputusan admin' : request.status === 'lunas' ? request.refund_status : 'calon refund bila disetujui'})`);
+            }
+          } else {
+            submitted?.classList.add('hidden');
+          }
+          if (request.status === 'ditolak') {
+            document.getElementById('rejectedBox')?.classList.remove('hidden');
+            setText('rejectedReason', request.alasan_tolak || '-');
+            document.getElementById('formUploadUlang')?.classList.toggle('hidden', !request.can_upload_bukti);
+            document.getElementById('rejectedNewLink')?.classList.toggle('hidden', Boolean(request.can_upload_bukti));
+          }
+        }
+      }
+
+      async function loadPage() {
+        if (!token) {
+          showError('Link Tidak Lengkap', 'Parameter token perubahan tidak ditemukan. Silakan meminta link baru dari admin.');
+          return;
+        }
+        try {
+          const res = await fetch(`${API_URL}/api/peserta/perubahan/${encodeURIComponent(token)}`);
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.data) throw new Error(json.error || 'Link perubahan tidak ditemukan.');
+          pageData = json.data;
+          loadingBox?.classList.add('hidden');
+          if (pageData.request.status === 'kedaluwarsa' || pageData.request.status === 'dibatalkan') {
+            showError(
+              pageData.request.status === 'kedaluwarsa' ? 'Link Kedaluwarsa' : 'Link Tidak Berlaku',
+              pageData.request.status === 'kedaluwarsa'
+                ? 'Link perubahan hanya berlaku 12 jam dan sekarang sudah tidak dapat digunakan. Silakan meminta link baru dari admin.'
+                : 'Link perubahan ini sudah dibatalkan. Silakan meminta link baru dari admin.',
+              pageData.bank_info?.kontak_panitia_wa
+            );
+            return;
+          }
+          root?.classList.remove('hidden');
+          renderPage();
+        } catch (err: any) {
+          showError('Link Tidak Berlaku', err.message || 'Link perubahan tidak ditemukan. Silakan meminta link baru dari admin.');
+        }
+      }
+
+      document.querySelectorAll('input[name="jenisPerubahan"]').forEach((input) => input.addEventListener('change', () => {
+        const cb = document.getElementById('inputKonfirmasiRingkasan') as HTMLInputElement | null;
+        if (cb) cb.checked = false;
+        updateSummary();
+      }));
+      document.getElementById('btnConfirmCancel')?.addEventListener('click', hideConfirm);
+      document.getElementById('btnConfirmOk')?.addEventListener('click', () => {
+        const action = confirmAction;
+        hideConfirm();
+        if (action) action();
+      });
+      document.getElementById('confirmModal')?.addEventListener('click', (event) => {
+        if (event.target === event.currentTarget) hideConfirm();
+      });
+      document.getElementById('btnAddMember')?.addEventListener('click', () => {
+        syncMembersFromDom();
+        members.push({ nama: '', peran: '', jenis_kelamin: 'Ikhwan', usia: '', catatan_medis: '', makan_dicover: false });
+        renderMembers();
+        updateSummary();
+      });
+      document.getElementById('btnAddSewa')?.addEventListener('click', () => {
+        const katalog = katalogPaketSewa();
+        if (!katalog.length) return;
+        const current = currentSewaMap();
+        const pilihanAwal = katalog.find((item: any) => Number(current.get(item.id)?.qty || 0) === 0) || katalog[0];
+        newSewaCards.push({ addon_id: pilihanAwal.id, qty: 1 });
+        renderSewa();
+        updateSummary();
+      });
+      document.getElementById('btnCopyTotal')?.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(String(Math.max(currentDelta, 0))).catch(() => undefined);
+      });
+      document.getElementById('btnCopyRek')?.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(pageData?.bank_info?.nomor_rekening || '').catch(() => undefined);
+      });
+      document.getElementById('inputBukti')?.addEventListener('change', (event) => {
+        const file = (event.target as HTMLInputElement).files?.[0];
+        const img = document.getElementById('imgPreview') as HTMLImageElement | null;
+        if (!img) return;
+        if (!file) { img.classList.add('hidden'); return; }
+        img.src = URL.createObjectURL(file);
+        img.classList.remove('hidden');
+      });
+
+      document.getElementById('formPerubahan')?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const alert = document.getElementById('submitAlert');
+        const btn = document.getElementById('btnSubmit') as HTMLButtonElement | null;
+        const showAlert = (message: string, ok = false) => {
+          if (!alert) return;
+          alert.className = `p-3.5 rounded-xl text-xs font-semibold ${ok ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-800'}`;
+          alert.textContent = message;
+        };
+        alert?.classList.add('hidden');
+        updateSummary();
+        const jenis = selectedJenis();
+        let payload: any = {};
+
+        if (jenis === 'tambah_edit_peserta') {
+          const err = validatePesertaChanges();
+          if (err) {
+            showAlert(err);
+            return;
+          }
+          const { added, edited, removed } = pesertaChanges();
+          payload = {
+            anggota_baru: added.map((m) => ({ ...m, nama: String(m.nama).trim().replace(/\s+/g, ' '), usia: parseInt(m.usia, 10) })),
+            perubahan_anggota: edited.map((e: any) => ({
+              anggota_id: e.anggota.id,
+              nama: String(e.values.nama).trim().replace(/\s+/g, ' '),
+              peran: e.values.peran,
+              jenis_kelamin: e.values.jenis_kelamin,
+              usia: parseInt(e.values.usia, 10),
+              makan_dicover: Boolean(e.values.makan_dicover),
+            })),
+            hapus_anggota_ids: removed.map((a: any) => a.id),
+          };
+        } else {
+          if (newSewaCards.some((c) => !c.addon_id || Number(c.qty || 0) < 1)) {
+            showAlert('Jumlah paket baru wajib minimal 1. Periksa kartu Paket Baru atau batalkan kartu tersebut.');
+            return;
+          }
+          payload = { items: katalogPaketSewa().map((item: any) => ({ addon_id: item.id, qty: finalSewaQty(item.id) })) };
+          if (ringkasanPerubahan().length === 0) {
+            showAlert('Belum ada perubahan paket sewa dari kondisi saat ini.');
+            return;
+          }
+        }
+
+        const konfirmasi = document.getElementById('inputKonfirmasiRingkasan') as HTMLInputElement | null;
+        if (!konfirmasi?.checked) {
+          showAlert('Periksa ringkasan perubahan terlebih dahulu, lalu centang kotak konfirmasi sebelum mengirim.');
+          konfirmasi?.focus();
+          return;
+        }
+
+        const form = new FormData();
+        form.append('jenis', jenis);
+        form.append('payload', JSON.stringify(payload));
+        if (currentDelta > 0) {
+          const bukti = (document.getElementById('inputBukti') as HTMLInputElement | null)?.files?.[0];
+          if (!bukti) {
+            showAlert('Bukti transfer kekurangan wajib diunggah.');
+            return;
+          }
+          form.append('bukti', bukti);
+        }
+
+        if (btn) { btn.disabled = true; btn.textContent = 'Mengirim...'; }
+        try {
+          const res = await fetch(`${API_URL}/api/peserta/perubahan/${encodeURIComponent(token)}/submit`, { method: 'POST', body: form });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(json.error || 'Gagal mengirim pengajuan perubahan.');
+          showAlert(json.message || 'Pengajuan perubahan berhasil dikirim dan menunggu verifikasi admin.', true);
+          setTimeout(loadPage, 700);
+        } catch (err: any) {
+          showAlert(err.message || 'Gagal mengirim pengajuan perubahan.');
+          if (btn) { btn.disabled = false; btn.textContent = 'Kirim Pengajuan Perubahan'; }
+        }
+      });
+
+      document.getElementById('formUploadUlang')?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const alert = document.getElementById('uploadUlangAlert');
+        const btn = document.getElementById('btnUploadUlang') as HTMLButtonElement | null;
+        const bukti = (document.getElementById('inputBuktiUlang') as HTMLInputElement | null)?.files?.[0];
+        const showAlert = (message: string, ok = false) => {
+          if (!alert) return;
+          alert.className = `p-3 rounded-xl text-xs font-semibold ${ok ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-800'}`;
+          alert.textContent = message;
+        };
+        if (!bukti) { showAlert('Pilih file bukti pembayaran baru terlebih dahulu.'); return; }
+        const form = new FormData();
+        form.append('bukti', bukti);
+        if (btn) { btn.disabled = true; btn.textContent = 'Mengirim...'; }
+        try {
+          const res = await fetch(`${API_URL}/api/peserta/perubahan/${encodeURIComponent(token)}/upload-bukti`, { method: 'POST', body: form });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(json.error || 'Gagal mengunggah ulang bukti.');
+          showAlert(json.message || 'Bukti berhasil diunggah ulang.', true);
+          setTimeout(loadPage, 700);
+        } catch (err: any) {
+          showAlert(err.message || 'Gagal mengunggah ulang bukti.');
+          if (btn) { btn.disabled = false; btn.textContent = 'Kirim Bukti Baru'; }
+        }
+      });
+
+      loadPage();
+    }
+
+    document.addEventListener('astro:page-load', initPerubahanPage);
+    initPerubahanPage();
+  </script>
+</Layout>

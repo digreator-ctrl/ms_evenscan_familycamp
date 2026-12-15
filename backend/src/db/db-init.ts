@@ -59,6 +59,11 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           status_hadir TEXT NOT NULL DEFAULT 'belum' CHECK(status_hadir IN ('belum', 'hadir')),
           attended_at DATETIME,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          sumber TEXT NOT NULL DEFAULT 'pendaftaran_awal',
+          sumber_perubahan_id TEXT,
+          sumber_at DATETIME,
+          diubah_via_link_at DATETIME,
+          diubah_perubahan_id TEXT,
           FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE
         )
       `),
@@ -87,6 +92,9 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           qty INTEGER NOT NULL DEFAULT 1,
           harga_satuan INTEGER NOT NULL DEFAULT 0,
           subtotal INTEGER NOT NULL DEFAULT 0,
+          sumber TEXT NOT NULL DEFAULT 'pendaftaran_awal',
+          perubahan_request_id TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE,
           FOREIGN KEY (addon_id) REFERENCES addon_items(id)
         )
@@ -172,6 +180,7 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           keterangan TEXT,
           grup_id TEXT,
           addon_order_id TEXT,
+          perubahan_request_id TEXT,
           nota_url TEXT,
           reversal_of TEXT,
           dibatalkan INTEGER NOT NULL DEFAULT 0,
@@ -249,6 +258,61 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           FOREIGN KEY (addon_id) REFERENCES addon_items(id)
         )
       `),
+      // 14. Satu link perubahan pendaftaran (tiga pilihan, kedaluwarsa 12 jam)
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS perubahan_requests (
+          id TEXT PRIMARY KEY,
+          grup_id TEXT NOT NULL,
+          request_token TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'menunggu_pengisian' CHECK(status IN ('menunggu_pengisian', 'menunggu_verifikasi', 'lunas', 'ditolak', 'kedaluwarsa', 'dibatalkan')),
+          jenis TEXT NOT NULL DEFAULT 'tambah_peserta' CHECK(jenis IN ('tambah_peserta', 'ubah_sewa', 'edit_peserta_paket')),
+          snapshot_before TEXT,
+          snapshot_after TEXT,
+          delta_total INTEGER NOT NULL DEFAULT 0,
+          refund_status TEXT NOT NULL DEFAULT 'tidak_ada' CHECK(refund_status IN ('tidak_ada', 'menunggu_keputusan_admin', 'selesai', 'saldo_kredit')),
+          refund_nominal INTEGER NOT NULL DEFAULT 0,
+          refund_metode TEXT,
+          refund_catatan TEXT,
+          refund_bukti_url TEXT,
+          refund_processed_at DATETIME,
+          refund_processed_by TEXT,
+          submitted_by TEXT,
+          total INTEGER NOT NULL DEFAULT 0,
+          bukti_url TEXT,
+          nominal_dibayar INTEGER,
+          selisih_bayar INTEGER NOT NULL DEFAULT 0,
+          alasan_tolak TEXT,
+          catatan TEXT,
+          created_by TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          expires_at DATETIME NOT NULL,
+          submitted_at DATETIME,
+          paid_at DATETIME,
+          confirmed_at DATETIME,
+          confirmed_by TEXT,
+          FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE
+        )
+      `),
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS perubahan_items (
+          id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL,
+          anggota_id TEXT UNIQUE,
+          nama TEXT NOT NULL,
+          jenis_kelamin TEXT NOT NULL CHECK(jenis_kelamin IN ('Ikhwan', 'Akhwat')),
+          peran TEXT NOT NULL DEFAULT 'Peserta',
+          usia INTEGER NOT NULL,
+          ukuran_kaos TEXT,
+          catatan_medis TEXT,
+          provinsi TEXT,
+          kota TEXT,
+          is_gratis INTEGER NOT NULL DEFAULT 0,
+          makan_dicover INTEGER NOT NULL DEFAULT 0,
+          biaya INTEGER NOT NULL DEFAULT 0,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (request_id) REFERENCES perubahan_requests(id) ON DELETE CASCADE
+        )
+      `),
     ]);
 
     // Create indexes (batch doesn't support multiple statements per prepare)
@@ -274,6 +338,12 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
       `CREATE INDEX IF NOT EXISTS idx_addon_orders_token ON addon_orders(order_token)`,
       `CREATE INDEX IF NOT EXISTS idx_addon_orders_status ON addon_orders(status)`,
       `CREATE INDEX IF NOT EXISTS idx_addon_order_items_order ON addon_order_items(order_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_kas_transaksi_perubahan ON kas_transaksi(perubahan_request_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_perubahan_requests_grup ON perubahan_requests(grup_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_perubahan_requests_token ON perubahan_requests(request_token)`,
+      `CREATE INDEX IF NOT EXISTS idx_perubahan_requests_status ON perubahan_requests(status)`,
+      `CREATE INDEX IF NOT EXISTS idx_perubahan_requests_expires ON perubahan_requests(expires_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_perubahan_items_request ON perubahan_items(request_id)`,
     ];
 
     // Satu per satu agar indeks yang bergantung pada kolom hasil migrasi tidak menggagalkan batch.
@@ -281,6 +351,25 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
       try {
         await db.prepare(sql).run();
       } catch (e) { }
+    }
+
+    // Migration: kolom satu-link perubahan untuk database yang tabelnya sudah ada.
+    for (const sql of [
+      `ALTER TABLE perubahan_requests ADD COLUMN jenis TEXT NOT NULL DEFAULT 'tambah_peserta'`,
+      `ALTER TABLE perubahan_requests ADD COLUMN snapshot_before TEXT`,
+      `ALTER TABLE perubahan_requests ADD COLUMN snapshot_after TEXT`,
+      `ALTER TABLE perubahan_requests ADD COLUMN delta_total INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE perubahan_requests ADD COLUMN refund_status TEXT NOT NULL DEFAULT 'tidak_ada'`,
+      `ALTER TABLE perubahan_requests ADD COLUMN refund_nominal INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE perubahan_requests ADD COLUMN refund_metode TEXT`,
+      `ALTER TABLE perubahan_requests ADD COLUMN refund_catatan TEXT`,
+      `ALTER TABLE perubahan_requests ADD COLUMN refund_bukti_url TEXT`,
+      `ALTER TABLE perubahan_requests ADD COLUMN refund_processed_at DATETIME`,
+      `ALTER TABLE perubahan_requests ADD COLUMN refund_processed_by TEXT`,
+      `ALTER TABLE perubahan_requests ADD COLUMN submitted_by TEXT`,
+      `ALTER TABLE kas_transaksi ADD COLUMN perubahan_request_id TEXT`,
+    ]) {
+      try { await db.prepare(sql).run(); } catch (e) { }
     }
 
     // Migration: pastikan kolom provinsi dan kota ada di pendaftaran_grup
@@ -323,6 +412,11 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
       await db.prepare(`ALTER TABLE kas_transaksi ADD COLUMN addon_order_id TEXT`).run();
     } catch (e) {}
 
+    // Migration: kolom perubahan_request_id di kas_transaksi
+    try {
+      await db.prepare(`ALTER TABLE kas_transaksi ADD COLUMN perubahan_request_id TEXT`).run();
+    } catch (e) {}
+
     // Migration: kategori & fasilitas add-on (paket vs satuan)
     try {
       await db.prepare(`ALTER TABLE addon_items ADD COLUMN kategori TEXT NOT NULL DEFAULT 'satuan'`).run();
@@ -339,6 +433,43 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
         .run();
     } catch (e) { }
 
+    // Migration: label asal data (tambahan/diubah via link) di detail admin
+    for (const sql of [
+      `ALTER TABLE anggota ADD COLUMN sumber TEXT NOT NULL DEFAULT 'pendaftaran_awal'`,
+      `ALTER TABLE anggota ADD COLUMN sumber_perubahan_id TEXT`,
+      `ALTER TABLE anggota ADD COLUMN sumber_at DATETIME`,
+      `ALTER TABLE anggota ADD COLUMN diubah_via_link_at DATETIME`,
+      `ALTER TABLE anggota ADD COLUMN diubah_perubahan_id TEXT`,
+      `ALTER TABLE pendaftaran_addons ADD COLUMN sumber TEXT NOT NULL DEFAULT 'pendaftaran_awal'`,
+      `ALTER TABLE pendaftaran_addons ADD COLUMN perubahan_request_id TEXT`,
+      `ALTER TABLE pendaftaran_addons ADD COLUMN created_at DATETIME`,
+    ]) {
+      try { await db.prepare(sql).run(); } catch (e) { }
+    }
+    try {
+      await db.prepare(`CREATE INDEX IF NOT EXISTS idx_pendaftaran_addons_perubahan ON pendaftaran_addons(perubahan_request_id)`).run();
+    } catch (e) { }
+    // Backfill asal anggota tambahan dari pengajuan perubahan yang sudah disetujui
+    try {
+      await db.prepare(
+        `UPDATE anggota SET sumber = 'tambahan_link',
+           sumber_perubahan_id = (SELECT pi.request_id FROM perubahan_items pi JOIN perubahan_requests r ON r.id = pi.request_id WHERE pi.anggota_id = anggota.id AND r.status = 'lunas' ORDER BY r.confirmed_at ASC LIMIT 1),
+           sumber_at = (SELECT r.confirmed_at FROM perubahan_items pi JOIN perubahan_requests r ON r.id = pi.request_id WHERE pi.anggota_id = anggota.id AND r.status = 'lunas' ORDER BY r.confirmed_at ASC LIMIT 1)
+         WHERE id IN (SELECT pi.anggota_id FROM perubahan_items pi JOIN perubahan_requests r ON r.id = pi.request_id WHERE r.status = 'lunas' AND pi.anggota_id IS NOT NULL)`
+      ).run();
+      await db.prepare(
+        `UPDATE pendaftaran_addons SET sumber = 'perubahan_link' WHERE nama_item LIKE 'Penyesuaian perubahan:%'`
+      ).run();
+    } catch (e) { }
+
+    // Self-heal: pengajuan ditolak tidak boleh menyisakan kewajiban refund.
+    // refund_nominal dipertahankan sebagai riwayat; status kembali terminal.
+    try {
+      await db.prepare(
+        `UPDATE perubahan_requests SET refund_status = 'tidak_ada'
+         WHERE status = 'ditolak' AND refund_status = 'menunggu_keputusan_admin'`
+      ).run();
+    } catch (e) { }
     // Backfill nomor_peserta untuk anggota lama yang belum punya nomor
     try {
       const belumNomor = await db
@@ -399,16 +530,23 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
               status_hadir TEXT NOT NULL DEFAULT 'belum' CHECK(status_hadir IN ('belum', 'hadir')),
               attended_at DATETIME,
               created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+              sumber TEXT NOT NULL DEFAULT 'pendaftaran_awal',
+              sumber_perubahan_id TEXT,
+              sumber_at DATETIME,
+              diubah_via_link_at DATETIME,
+              diubah_perubahan_id TEXT,
               FOREIGN KEY (grup_id) REFERENCES pendaftaran_grup(id) ON DELETE CASCADE
             )
           `),
           db.prepare(`
             INSERT INTO anggota_temp (
               id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos, catatan_medis,
-              provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url, status_hadir, attended_at, created_at
+              provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url, status_hadir, attended_at, created_at,
+              sumber, sumber_perubahan_id, sumber_at, diubah_via_link_at, diubah_perubahan_id
             )
             SELECT id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos, catatan_medis,
-              provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url, status_hadir, attended_at, created_at
+              provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url, status_hadir, attended_at, created_at,
+              COALESCE(sumber, 'pendaftaran_awal'), sumber_perubahan_id, sumber_at, diubah_via_link_at, diubah_perubahan_id
             FROM anggota
           `),
           db.prepare(`DROP TABLE anggota`),

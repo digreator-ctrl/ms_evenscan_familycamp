@@ -19,6 +19,7 @@ export function Layout() {
   const canScanner = perms.includes('scanner');
   const canKeuangan = perms.includes('keuangan');
   const canSettings = SETTINGS_PERMISSION_IDS.some((p) => perms.includes(p));
+  const isKeuangan = location.pathname === '/keuangan';
 
   const isActiveDesktop = (path: string) =>
     location.pathname === path
@@ -175,6 +176,8 @@ export function Layout() {
       {/* ======================================================== */}
       {/* 4. CURVED NOTCH BOTTOM DOCK (5 Item Sesuai Desain Foto)  */}
       {/* ======================================================== */}
+      {/* Di mobile, halaman Keuangan memakai bottom navbar khusus keuangan (lihat pages/keuangan.tsx) */}
+      {!isKeuangan && (
       <div className="md:hidden fixed bottom-3 inset-x-0 z-40 px-3 pointer-events-none flex justify-center">
         <div className="relative pointer-events-auto w-full max-w-md flex items-end">
           {/* Background Shape dengan Lengkungan Concave Notch di Tengah */}
@@ -368,6 +371,7 @@ export function Layout() {
           </nav>
         </div>
       </div>
+      )}
     </div>
   );
 }

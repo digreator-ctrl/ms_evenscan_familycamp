@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
 
@@ -369,8 +370,47 @@ export function Keuangan() {
     </button>
   );
 
+
+  const openCatatTransaksi = () => {
+    setForm({ ...form, pos_id: posByTipe('pemasukan')[0]?.id || '', dompet_id: dompetAktif[0]?.id || '' });
+    setFormOpen(true);
+  };
+
+  const pilihTabKeuangan = (id: Tab) => {
+    setTab(id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const NavKeuanganItem = ({ id, label, icon }: { id: Tab; label: string; icon: ReactNode }) => (
+    <button
+      type="button"
+      onClick={() => pilihTabKeuangan(id)}
+      aria-current={tab === id ? 'page' : undefined}
+      className={`flex flex-col items-center justify-center flex-1 py-1 transition duration-150 active:scale-90 cursor-pointer ${
+        tab === id ? 'text-[#06305d]' : 'text-slate-400 hover:text-slate-600'
+      }`}
+    >
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        {icon}
+      </svg>
+      <span className="text-[9.5px] font-semibold tracking-tight mt-0.5">{label}</span>
+      {tab === id ? (
+        <span className="w-1.5 h-1.5 bg-[#06305d] rounded-full mt-0.5" />
+      ) : (
+        <span className="w-1.5 h-1.5 mt-0.5 opacity-0" />
+      )}
+    </button>
+  );
+
   return (
     <div className="space-y-6">
+      {/* Tombol kembali ke dashboard utama (mobile saja) */}
+      <Link to="/" className="md:hidden inline-flex items-center gap-1.5 text-xs font-bold text-[#06305d] active:scale-95 transition">
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M15 19l-7-7 7-7" />
+        </svg>
+        Kembali
+      </Link>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Keuangan & LPJ</h1>
@@ -378,11 +418,8 @@ export function Keuangan() {
         </div>
         <button
           type="button"
-          onClick={() => {
-            setForm({ ...form, pos_id: posByTipe('pemasukan')[0]?.id || '', dompet_id: dompetAktif[0]?.id || '' });
-            setFormOpen(true);
-          }}
-          className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
+          onClick={openCatatTransaksi}
+          className="hidden md:block px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
         >
           + Catat Transaksi
         </button>
@@ -446,7 +483,8 @@ export function Keuangan() {
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      {/* Tab bar desktop; di mobile diganti bottom navbar khusus keuangan */}
+      <div className="hidden md:flex flex-wrap gap-2">
         <TabButton id="ringkasan" label="Ringkasan Saldo" />
         <TabButton id="transaksi" label="Buku Kas" />
         <TabButton id="lpj" label="LPJ" />
@@ -838,6 +876,64 @@ export function Keuangan() {
           </div>
         </div>
       )}
+
+
+      {/* Bottom navbar khusus keuangan (mobile saja) */}
+      <div className="md:hidden fixed bottom-3 inset-x-0 z-40 px-3 pointer-events-none flex justify-center">
+        <div className="relative pointer-events-auto w-full max-w-md flex items-end">
+          <div className="absolute inset-x-0 bottom-0 h-16 flex items-stretch filter drop-shadow-[0_10px_25px_rgba(6,48,93,0.18)]">
+            <div className="flex-1 bg-white rounded-l-3xl border-t border-b border-l border-slate-200/90" />
+            <svg className="w-[96px] h-16 shrink-0 text-white fill-current block -mx-[1px]" viewBox="0 0 96 64" fill="currentColor">
+              <path d="M 0 0 C 24 0, 24 38, 48 38 C 72 38, 72 0, 96 0 L 96 64 L 0 64 Z" />
+              <path d="M 0 0.5 C 24 0.5, 24 38.5, 48 38.5 C 72 38.5, 72 0.5, 96 0.5" fill="none" stroke="#e2e8f0" strokeWidth="1.2" />
+            </svg>
+            <div className="flex-1 bg-white rounded-r-3xl border-t border-b border-r border-slate-200/90" />
+          </div>
+          <nav className="relative z-10 w-full h-16 flex items-center justify-between px-1" aria-label="Navigasi keuangan">
+            <NavKeuanganItem
+              id="ringkasan"
+              label="Ringkasan"
+              icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={tab === 'ringkasan' ? '2.4' : '1.8'} d="M5 20V11m7 9V4m7 16v-7" />}
+            />
+            <NavKeuanganItem
+              id="transaksi"
+              label="Buku Kas"
+              icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={tab === 'transaksi' ? '2.4' : '1.8'} d="M4 19.5A2.5 2.5 0 016.5 17H20V4H6.5A2.5 2.5 0 004 6.5v13zM4 19.5A2.5 2.5 0 006.5 22H20v-5" />}
+            />
+            <div className="w-[96px] shrink-0 h-16 relative flex items-center justify-center">
+              <button
+                type="button"
+                onClick={openCatatTransaksi}
+                title="Catat Transaksi"
+                aria-label="Catat Transaksi"
+                className="group absolute -top-7 left-1/2 -translate-x-1/2 flex flex-col items-center active:scale-95 transition-transform z-20 cursor-pointer"
+              >
+                <div className="w-[58px] h-[58px] rounded-full flex items-center justify-center text-white shadow-xl transition-all duration-200 border-[3.5px] border-white bg-gradient-to-tr from-emerald-700 to-emerald-500 shadow-emerald-900/30 group-hover:scale-105">
+                  <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </div>
+              </button>
+              <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[9.5px] font-semibold tracking-tight text-slate-500">Catat</span>
+            </div>
+            <NavKeuanganItem
+              id="lpj"
+              label="LPJ"
+              icon={<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={tab === 'lpj' ? '2.4' : '1.8'} d="M9 12h6m-6 4h6m-4-8h.01M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8l-5-5z" />}
+            />
+            <NavKeuanganItem
+              id="pengaturan"
+              label="Pengaturan"
+              icon={(
+                <>
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={tab === 'pengaturan' ? '2.4' : '1.8'} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={tab === 'pengaturan' ? '2.4' : '1.8'} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </>
+              )}
+            />
+          </nav>
+        </div>
+      </div>
 
       {toast && (
         <div className="fixed top-6 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">

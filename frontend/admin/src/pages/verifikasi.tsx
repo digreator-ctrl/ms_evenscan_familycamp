@@ -299,7 +299,6 @@ export function Verifikasi() {
 
   const [grup, setGrup] = useState<Grup[]>([]);
   const [addonOrders, setAddonOrders] = useState<AddonOrder[]>([]);
-  const [activeTab, setActiveTab] = useState<'grup' | 'addon'>('grup');
   const [filter, setFilter] = useState<string>('semua');
   const [showFilter, setShowFilter] = useState(false);
   const [search, setSearch] = useState('');
@@ -1763,19 +1762,6 @@ export function Verifikasi() {
     return matchFilter && matchSearch;
   });
 
-  const pendingAddonCount = addonOrders.filter((o) => o.status === 'menunggu_verifikasi').length;
-  const filteredAddons = addonOrders.filter((o) => {
-    const matchFilter = filter === 'semua' || o.status === filter;
-    const q = search.toLowerCase();
-    const matchSearch =
-      search === '' ||
-      (o.pic_nama || '').toLowerCase().includes(q) ||
-      (o.pic_whatsapp || '').includes(q) ||
-      o.id.toLowerCase().includes(q) ||
-      o.grup_id.toLowerCase().includes(q);
-    return matchFilter && matchSearch;
-  });
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1785,31 +1771,6 @@ export function Verifikasi() {
             Tinjau pendaftaran per grup/keluarga, verifikasi bukti transfer, dan terbitkan tiket QR.
           </p>
         </div>
-      </div>
-
-      {/* TAB: Pendaftaran Grup vs Tambahan Sewa */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('grup')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-            activeTab === 'grup' ? 'bg-[#06305d] text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-          }`}
-        >
-          Pendaftaran Grup ({grup.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('addon')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-2 ${
-            activeTab === 'addon' ? 'bg-[#06305d] text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-          }`}
-        >
-          <span>Tambahan Sewa ({addonOrders.length})</span>
-          {pendingAddonCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">{pendingAddonCount}</span>
-          )}
-        </button>
       </div>
 
       {/* SEARCH & FILTER BAR */}
@@ -1944,59 +1905,7 @@ export function Verifikasi() {
       )}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        {activeTab === 'addon' ? (
-          filteredAddons.length === 0 ? (
-            <div className="text-center py-16 text-slate-400 space-y-1">
-              <p className="text-2xl">⛺</p>
-              <p className="text-sm font-semibold text-slate-700">Belum ada tagihan tambahan sewa</p>
-              <p className="text-xs">Buka detail grup yang sudah lunas untuk menambahkan sewa tenda/perlengkapan.</p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {filteredAddons.map((ord) => (
-                <div
-                  key={ord.id}
-                  onClick={() => setSearchParams({ id: ord.grup_id })}
-                  className="p-4 hover:bg-slate-50 transition cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-slate-900 text-sm">{ord.pic_nama || ord.grup_id}</span>
-                      <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${statusBadge(ord.status)}`}>
-                        {statusLabel(ord.status)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600">
-                      {ord.items.map((it) => `${it.nama_item} x${it.qty}`).join(', ')}
-                    </p>
-                    <p className="text-[11px] text-slate-400 font-mono">
-                      {ord.id} • {formatTanggal(ord.created_at)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
-                    <span className="font-black text-slate-800 text-sm font-mono mr-2">{formatRupiah(ord.total)}</span>
-                    {ord.status === 'menunggu_verifikasi' && (
-                      <button
-                        type="button"
-                        onClick={() => openAddonKonfirmasi(ord)}
-                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"
-                      >
-                        ACC
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setSearchParams({ id: ord.grup_id })}
-                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
-                    >
-                      Detail
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )
-        ) : loading ? (
+        {loading ? (
           <div className="text-center py-16 text-slate-400 space-y-2">
             <div className="inline-block animate-spin rounded-full h-7 w-7 border-3 border-[#06305d] border-t-transparent"></div>
             <p className="text-xs font-medium">Memuat data grup...</p>

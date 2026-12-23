@@ -4,7 +4,7 @@ import { PembayaranSetting } from './pembayaran-setting';
 import { TemplateWaSetting } from './template-wa-setting';
 import { hasPermission } from '../utils/rbac';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
+import { API_URL } from '../utils/api';
 
 interface AdminUser {
   id: string;

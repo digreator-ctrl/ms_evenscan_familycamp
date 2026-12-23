@@ -11,5 +11,7 @@ export default defineConfig({
   },
   server: {
     port: 3002,
+    // Izinkan host tunnel preview (mis. serveo) membuka dev server.
+    allowedHosts: true,
   },
 });

@@ -7,6 +7,8 @@ import { Peserta } from './pages/peserta';
 import { Scanner } from './pages/scanner';
 import { ScannerGrup } from './pages/scanner-grup';
 import { Dashboard } from './pages/dashboard';
+import { SewaDetail } from './pages/sewa-detail';
+import { RiwayatKesehatanDetail } from './pages/riwayat-kesehatan';
 import { RiwayatDetail } from './pages/riwayat-detail';
 import { Pengaturan } from './pages/pengaturan';
 import { KelolaAddon } from './pages/kelola-addon';
@@ -15,7 +17,7 @@ import { Layout } from './components/Layout';
 import { AuthGuard } from './components/AuthGuard';
 import { getFirstAllowedPath, hasAnyPermission, SETTINGS_PERMISSION_IDS } from './utils/rbac';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
+import { API_URL } from './utils/api';
 
 function RedirectAnggota() {
   const { id } = useParams();
@@ -82,6 +84,22 @@ function App() {
                 element={
                   <PermissionGuard anyOf={['dashboard']}>
                     <Dashboard />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/dashboard/sewa-detail"
+                element={
+                  <PermissionGuard anyOf={['dashboard']}>
+                    <SewaDetail />
+                  </PermissionGuard>
+                }
+              />
+              <Route
+                path="/dashboard/riwayat-kesehatan-detail"
+                element={
+                  <PermissionGuard anyOf={['dashboard']}>
+                    <RiwayatKesehatanDetail />
                   </PermissionGuard>
                 }
               />

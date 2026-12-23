@@ -711,19 +711,111 @@ absensiRoutes.get('/riwayat-kesehatan', requirePermission('dashboard', 'peserta'
   try {
     const res = await db
       .prepare(
-        `SELECT a.id, a.nama, a.catatan_medis
+        `SELECT a.id, a.nama, a.catatan_medis, g.nomor_grup, g.pic_nama
          FROM anggota a
          JOIN pendaftaran_grup g ON a.grup_id = g.id
          WHERE g.status NOT IN ('ditolak', 'draft')
          ORDER BY a.nama COLLATE NOCASE ASC`
       )
-      .all<{ id: string; nama: string; catatan_medis: string | null }>();
+      .all<{ id: string; nama: string; catatan_medis: string | null; nomor_grup: string | null; pic_nama: string | null }>();
 
     const data = res.results || [];
     return c.json({ data, total: data.length });
   } catch (err: any) {
     console.error('Error riwayat kesehatan:', err);
     return c.json({ error: 'Gagal mengambil riwayat kesehatan: ' + err.message }, 500);
+  }
+});
+
+/**
+ * GET /api/absensi/sewa-detail
+ * Detail sewa per grup untuk halaman Detail Sewa pada dashboard admin:
+ * semua grup terdaftar (draft & ditolak dikecualikan) beserta paket
+ * (kategori paket, mis. Paket A/B/C) dan item satuan yang disewa.
+ * Qty neto dihitung dari pendaftaran_addons + addon_order_items,
+ * sama seperti agregat sewa pada /dashboard; qty neto <= 0 tidak tampil.
+ */
+absensiRoutes.get('/sewa-detail', requirePermission('dashboard'), async (c) => {
+  const db = c.env.DB;
+  if (!db) {
+    return c.json({ data: [], total: 0 });
+  }
+
+  try {
+    const [grupRes, itemsRes, pendaftaranAddonsRes, addonOrderItemsRes] = await Promise.all([
+      db
+        .prepare(
+          `SELECT g.id, g.nomor_grup, g.pic_nama, g.tipe, g.status,
+                  (SELECT COUNT(*) FROM anggota a WHERE a.grup_id = g.id) AS jumlah_anggota
+           FROM pendaftaran_grup g
+           WHERE g.status NOT IN ('ditolak', 'draft')
+           ORDER BY g.nomor_grup ASC`
+        )
+        .all<{ id: string; nomor_grup: string | null; pic_nama: string | null; tipe: string | null; status: string; jumlah_anggota: number }>(),
+      db
+        .prepare(`SELECT id, nama, kategori, fasilitas FROM addon_items`)
+        .all<{ id: string; nama: string; kategori: string | null; fasilitas: string | null }>(),
+      db
+        .prepare(`
+          SELECT pa.grup_id, pa.addon_id, pa.qty
+          FROM pendaftaran_addons pa
+          JOIN pendaftaran_grup g ON g.id = pa.grup_id
+          WHERE g.status NOT IN ('ditolak', 'draft')
+        `)
+        .all<{ grup_id: string; addon_id: string; qty: number }>(),
+      db
+        .prepare(`
+          SELECT o.grup_id, oi.addon_id, oi.qty
+          FROM addon_order_items oi
+          JOIN addon_orders o ON o.id = oi.order_id
+          JOIN pendaftaran_grup g ON g.id = o.grup_id
+          WHERE g.status NOT IN ('ditolak', 'draft') AND o.status != 'ditolak'
+        `)
+        .all<{ grup_id: string; addon_id: string; qty: number }>(),
+    ]);
+
+    const itemMap = new Map<string, { nama: string; kategori: string | null; fasilitas: string | null }>();
+    for (const it of itemsRes.results || []) itemMap.set(it.id, it);
+
+    const qtyByGrupAddon = new Map<string, number>();
+    const tambah = (grupId: string, addonId: string, qty: number) => {
+      if (!grupId || !addonId) return;
+      const key = grupId + "|" + addonId;
+      qtyByGrupAddon.set(key, (qtyByGrupAddon.get(key) || 0) + (Number(qty) || 0));
+    };
+    for (const row of pendaftaranAddonsRes.results || []) tambah(row.grup_id, row.addon_id, row.qty);
+    for (const row of addonOrderItemsRes.results || []) tambah(row.grup_id, row.addon_id, row.qty);
+
+    const data = (grupRes.results || []).map((g) => {
+      const paket: { nama: string; qty: number; fasilitas: string | null }[] = [];
+      const satuan: { nama: string; qty: number }[] = [];
+      for (const [key, qty] of qtyByGrupAddon) {
+        if (qty <= 0) continue;
+        const pisah = key.indexOf("|");
+        if (key.slice(0, pisah) !== g.id) continue;
+        const item = itemMap.get(key.slice(pisah + 1));
+        if (!item) continue;
+        if (item.kategori === 'paket') paket.push({ nama: item.nama, qty, fasilitas: item.fasilitas });
+        else satuan.push({ nama: item.nama, qty });
+      }
+      paket.sort((x, y) => x.nama.localeCompare(y.nama));
+      satuan.sort((x, y) => x.nama.localeCompare(y.nama));
+      return {
+        id: g.id,
+        nomor_grup: g.nomor_grup,
+        pic_nama: g.pic_nama,
+        tipe: g.tipe,
+        status: g.status,
+        jumlah_anggota: Number(g.jumlah_anggota) || 0,
+        paket,
+        satuan,
+      };
+    });
+
+    return c.json({ data, total: data.length });
+  } catch (err: any) {
+    console.error('Error detail sewa:', err);
+    return c.json({ error: 'Gagal mengambil detail sewa: ' + err.message }, 500);
   }
 });
 

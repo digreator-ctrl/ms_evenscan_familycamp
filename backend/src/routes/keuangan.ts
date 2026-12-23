@@ -445,9 +445,15 @@ keuanganRoutes.patch('/transaksi/:id/batal', async (c) => {
 
 /**
  * GET /api/keuangan/ringkasan
- * Saldo total, per dompet, per pos; pemasukan & pengeluaran
+ * Ringkasan agregat seluruh laporan keuangan: total pemasukan/pengeluaran/saldo
+ * kas (periode filter), saldo per dompet (semua waktu), rekap per pos (periode),
+ * serta ringkasan tagihan peserta & refund menunggu (semua waktu, tidak
+ * terpengaruh filter tanggal kas).
  * Total Pemasukan hanya menghitung pemasukan dari pendaftaran grup / order tambahan
  * yang statusnya sudah LUNAS (peserta menunggu pembayaran/verifikasi/ditolak tidak dihitung).
+ * Tagihan peserta = grand_total grup selain draft/ditolak + order tambahan sewa
+ * selain ditolak + pengajuan perubahan menunggu verifikasi (yang sudah lunas
+ * sudah masuk grand_total grup, jadi tidak dihitung dobel).
  */
 keuanganRoutes.get('/ringkasan', async (c) => {
   const db = c.env.DB;
@@ -468,12 +474,19 @@ keuanganRoutes.get('/ringkasan', async (c) => {
       .prepare(
         `SELECT
            COALESCE(SUM(CASE WHEN t.tipe = 'pemasukan' AND ${VALID_KAS_CONDITION('t')} THEN t.nominal ELSE 0 END), 0) AS total_pemasukan,
-           COALESCE(SUM(CASE WHEN t.tipe = 'pengeluaran' THEN t.nominal ELSE 0 END), 0) AS total_pengeluaran
+           COALESCE(SUM(CASE WHEN t.tipe = 'pengeluaran' THEN t.nominal ELSE 0 END), 0) AS total_pengeluaran,
+           COALESCE(SUM(CASE WHEN t.tipe = 'pemasukan' AND ${VALID_KAS_CONDITION('t')} THEN 1 ELSE 0 END), 0) AS jumlah_pemasukan,
+           COALESCE(SUM(CASE WHEN t.tipe = 'pengeluaran' THEN 1 ELSE 0 END), 0) AS jumlah_pengeluaran
          FROM kas_transaksi t
          ${VALID_KAS_JOIN}
          WHERE 1=1 ${dateFilter('t')}`
       )
-      .first<{ total_pemasukan: number; total_pengeluaran: number }>();
+      .first<{
+        total_pemasukan: number;
+        total_pengeluaran: number;
+        jumlah_pemasukan: number;
+        jumlah_pengeluaran: number;
+      }>();
 
     // Saldo keseluruhan = semua waktu (tidak terpengaruh filter tanggal), saldo dompet juga
     const perDompet = await db
@@ -500,17 +513,130 @@ keuanganRoutes.get('/ringkasan', async (c) => {
       )
       .all<any>();
 
+    // Ringkasan tagihan peserta & refund menunggu (semua waktu).
+    const tagihanRow = await db
+      .prepare(
+        `SELECT
+           (SELECT COALESCE(SUM(grand_total), 0) FROM pendaftaran_grup
+             WHERE status NOT IN ('draft', 'ditolak'))
+           + (SELECT COALESCE(SUM(ao.total), 0) FROM addon_orders ao
+                JOIN pendaftaran_grup g ON g.id = ao.grup_id
+               WHERE g.status NOT IN ('draft', 'ditolak') AND ao.status != 'ditolak')
+           + (SELECT COALESCE(SUM(r.total), 0) FROM perubahan_requests r
+                JOIN pendaftaran_grup g ON g.id = r.grup_id
+               WHERE g.status NOT IN ('draft', 'ditolak') AND r.status = 'menunggu_verifikasi')
+             AS total_tagihan,
+           (SELECT COALESCE(SUM(CASE WHEN status = 'lunas'
+                                      THEN COALESCE(nominal_dibayar, grand_total, 0)
+                                      ELSE COALESCE(nominal_dibayar, 0) END), 0)
+              FROM pendaftaran_grup WHERE status NOT IN ('draft', 'ditolak'))
+           + (SELECT COALESCE(SUM(CASE WHEN ao.status = 'lunas'
+                                        THEN COALESCE(ao.nominal_dibayar, ao.total, 0)
+                                        ELSE COALESCE(ao.nominal_dibayar, 0) END), 0)
+                FROM addon_orders ao
+                JOIN pendaftaran_grup g ON g.id = ao.grup_id
+               WHERE g.status NOT IN ('draft', 'ditolak') AND ao.status != 'ditolak')
+           + (SELECT COALESCE(SUM(COALESCE(r.nominal_dibayar, 0)), 0) FROM perubahan_requests r
+                JOIN pendaftaran_grup g ON g.id = r.grup_id
+               WHERE g.status NOT IN ('draft', 'ditolak') AND r.status = 'menunggu_verifikasi')
+             AS sudah_dibayar,
+           (SELECT COUNT(*) FROM pendaftaran_grup WHERE status NOT IN ('draft', 'ditolak')) AS jumlah_grup,
+           (SELECT COUNT(*) FROM pendaftaran_grup WHERE status = 'lunas') AS jumlah_grup_lunas,
+           (SELECT COALESCE(SUM(refund_nominal), 0) FROM perubahan_requests
+             WHERE status = 'lunas' AND refund_status = 'menunggu_keputusan_admin') AS refund_menunggu,
+           (SELECT COUNT(*) FROM perubahan_requests
+             WHERE status = 'lunas' AND refund_status = 'menunggu_keputusan_admin') AS jumlah_refund_menunggu`
+      )
+      .first<any>();
+
+    // Rincian uang masuk: pendaftaran sendiri, sewa sendiri.
+    // Tagihan pendaftaran = biaya_wajib grup + delta peserta perubahan menunggu.
+    // Tagihan sewa = biaya_addon grup + order tambahan sewa + delta sewa perubahan menunggu.
+    // Sudah dibayar = hanya yang sudah dikonfirmasi admin (status lunas),
+    // dialokasikan proporsional terhadap komponen pendaftaran/sewanya.
+    const rincianRow = await db
+      .prepare(
+        `SELECT
+           (SELECT COALESCE(SUM(biaya_wajib), 0) FROM pendaftaran_grup
+             WHERE status NOT IN ('draft', 'ditolak'))
+           + (SELECT COALESCE(SUM(CAST(json_extract(r.snapshot_after, '$.delta_peserta') AS INTEGER)), 0)
+                FROM perubahan_requests r
+                JOIN pendaftaran_grup g ON g.id = r.grup_id
+               WHERE g.status NOT IN ('draft', 'ditolak') AND r.status = 'menunggu_verifikasi')
+             AS pendaftaran_tagihan,
+           (SELECT COALESCE(SUM(biaya_addon), 0) FROM pendaftaran_grup
+             WHERE status NOT IN ('draft', 'ditolak'))
+           + (SELECT COALESCE(SUM(ao.total), 0) FROM addon_orders ao
+                JOIN pendaftaran_grup g ON g.id = ao.grup_id
+               WHERE g.status NOT IN ('draft', 'ditolak') AND ao.status != 'ditolak')
+           + (SELECT COALESCE(SUM(CAST(json_extract(r.snapshot_after, '$.delta_sewa') AS INTEGER)), 0)
+                FROM perubahan_requests r
+                JOIN pendaftaran_grup g ON g.id = r.grup_id
+               WHERE g.status NOT IN ('draft', 'ditolak') AND r.status = 'menunggu_verifikasi')
+             AS sewa_tagihan,
+           (SELECT COALESCE(SUM(CASE WHEN grand_total > 0
+                                      THEN COALESCE(nominal_dibayar, grand_total, 0) * 1.0 * biaya_wajib / grand_total
+                                      ELSE 0 END), 0)
+              FROM pendaftaran_grup WHERE status = 'lunas')
+             AS pendaftaran_dibayar,
+           (SELECT COALESCE(SUM(CASE WHEN grand_total > 0
+                                      THEN COALESCE(nominal_dibayar, grand_total, 0) * 1.0 * biaya_addon / grand_total
+                                      ELSE 0 END), 0)
+              FROM pendaftaran_grup WHERE status = 'lunas')
+           + (SELECT COALESCE(SUM(COALESCE(ao.nominal_dibayar, ao.total, 0)), 0)
+                FROM addon_orders ao
+                JOIN pendaftaran_grup g ON g.id = ao.grup_id
+               WHERE g.status NOT IN ('draft', 'ditolak') AND ao.status = 'lunas')
+             AS sewa_dibayar`
+      )
+      .first<any>();
+
     const pemasukan = totals?.total_pemasukan || 0;
     const pengeluaran = totals?.total_pengeluaran || 0;
+    const totalTagihan = Number(tagihanRow?.total_tagihan) || 0;
+    const sudahDibayar = Number(tagihanRow?.sudah_dibayar) || 0;
+    const jumlahGrup = Number(tagihanRow?.jumlah_grup) || 0;
+    const jumlahGrupLunas = Number(tagihanRow?.jumlah_grup_lunas) || 0;
 
     return c.json({
       dari: dari || null,
       sampai: sampai || null,
       total_pemasukan: pemasukan,
       total_pengeluaran: pengeluaran,
+      jumlah_pemasukan: Number(totals?.jumlah_pemasukan) || 0,
+      jumlah_pengeluaran: Number(totals?.jumlah_pengeluaran) || 0,
       saldo: pemasukan - pengeluaran,
       per_dompet: perDompet.results || [],
       per_pos: perPos.results || [],
+      tagihan_peserta: {
+        total_tagihan: totalTagihan,
+        sudah_dibayar: sudahDibayar,
+        sisa_bayar: Math.max(totalTagihan - sudahDibayar, 0),
+        kelebihan_bayar: Math.max(sudahDibayar - totalTagihan, 0),
+        jumlah_grup: jumlahGrup,
+        jumlah_grup_lunas: jumlahGrupLunas,
+        jumlah_grup_belum_lunas: Math.max(jumlahGrup - jumlahGrupLunas, 0),
+        refund_menunggu: Number(tagihanRow?.refund_menunggu) || 0,
+        jumlah_refund_menunggu: Number(tagihanRow?.jumlah_refund_menunggu) || 0,
+      },
+      rincian_pemasukan: (() => {
+        const pendaftaranTagihan = Number(rincianRow?.pendaftaran_tagihan) || 0;
+        const sewaTagihan = Number(rincianRow?.sewa_tagihan) || 0;
+        const pendaftaranDibayar = Math.round(Number(rincianRow?.pendaftaran_dibayar) || 0);
+        const sewaDibayar = Math.round(Number(rincianRow?.sewa_dibayar) || 0);
+        return {
+          pendaftaran: {
+            total_tagihan: pendaftaranTagihan,
+            sudah_dibayar: pendaftaranDibayar,
+            sisa_bayar: Math.max(pendaftaranTagihan - pendaftaranDibayar, 0),
+          },
+          sewa: {
+            total_tagihan: sewaTagihan,
+            sudah_dibayar: sewaDibayar,
+            sisa_bayar: Math.max(sewaTagihan - sewaDibayar, 0),
+          },
+        };
+      })(),
     });
   } catch (err: any) {
     return c.json({ error: 'Gagal mengambil ringkasan: ' + err.message }, 500);

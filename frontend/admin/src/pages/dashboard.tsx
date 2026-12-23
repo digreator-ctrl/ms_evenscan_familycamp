@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { RiwayatKesehatan } from './riwayat-kesehatan';
+import { Link, useSearchParams } from 'react-router-dom';
+import { RiwayatKesehatanRingkas } from './riwayat-kesehatan';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
+import { API_URL } from '../utils/api';
 
 type GenderKey = 'ikhwan' | 'akhwat' | 'tidak_diketahui';
 
@@ -510,27 +510,18 @@ export function Dashboard() {
       {/* Tab 4 — Sewa Perlengkapan */}
       {tab === 'sewa' && (
         <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Rekap Sewa Perlengkapan</h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Grup yang menyewa paket/satuan perlengkapan kamp
-                </p>
-              </div>
-              <div className="text-right text-xs text-slate-500">
-                <p>
-                  <span className="font-bold text-slate-700">{sewa.total_grup}</span>{' '}
-                  grup sewa
-                </p>
-                <p>
-                  <span className="font-bold text-slate-700">{sewa.total_qty}</span> item{' '}
-                  <span className="text-slate-400">•</span>{' '}
-                  {formatRupiah(sewa.total_nominal)}
-                </p>
-              </div>
-            </div>
-          </section>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Sewa Perlengkapan per Grup
+            </h2>
+            <Link
+              to="/dashboard/sewa-detail"
+              className="inline-flex w-full sm:w-auto min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#06305d] px-4 text-xs font-bold text-white transition hover:bg-[#0a4479]"
+            >
+              Lihat Detail Sewa per Grup
+              <span aria-hidden="true">&rarr;</span>
+            </Link>
+          </div>
 
           {/* Ringkasan Sewa Paket per Status Pembayaran */}
           {(() => {
@@ -762,7 +753,7 @@ export function Dashboard() {
       )}
 
       {/* Tab 5 — Riwayat Kesehatan */}
-      {tab === 'kesehatan' && <RiwayatKesehatan />}
+      {tab === 'kesehatan' && <RiwayatKesehatanRingkas />}
     </div>
   );
 }

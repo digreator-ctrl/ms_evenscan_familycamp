@@ -2,7 +2,7 @@ import { useState, useEffect, FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getFirstAllowedPath } from '../utils/rbac';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
+import { API_URL } from '../utils/api';
 
 type NotificationType = 'success' | 'error' | 'warning';
 

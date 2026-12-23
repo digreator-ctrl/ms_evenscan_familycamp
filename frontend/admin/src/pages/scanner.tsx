@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GrupScanPayload, playScannerBeep } from '../types/scanner';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
+import { API_URL } from '../utils/api';
 
 export function Scanner() {
   const navigate = useNavigate();

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
+import { API_URL } from '../utils/api';
 
 const SESI_LIST: { id: string; label: string }[] = [
   { id: 'checkin', label: 'Check-in Kehadiran' },

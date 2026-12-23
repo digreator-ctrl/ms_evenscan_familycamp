@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
+import { API_URL } from '../utils/api';
 
 interface Dompet {
   id: string;
@@ -43,9 +43,26 @@ interface Ringkasan {
   sampai: string | null;
   total_pemasukan: number;
   total_pengeluaran: number;
+  jumlah_pemasukan?: number;
+  jumlah_pengeluaran?: number;
   saldo: number;
   per_dompet: Dompet[];
   per_pos: Array<{ id: string; nama: string; tipe: string; total: number }>;
+  tagihan_peserta?: {
+    total_tagihan: number;
+    sudah_dibayar: number;
+    sisa_bayar: number;
+    kelebihan_bayar: number;
+    jumlah_grup: number;
+    jumlah_grup_lunas: number;
+    jumlah_grup_belum_lunas: number;
+    refund_menunggu: number;
+    jumlah_refund_menunggu: number;
+  };
+  rincian_pemasukan?: {
+    pendaftaran: { total_tagihan: number; sudah_dibayar: number; sisa_bayar: number };
+    sewa: { total_tagihan: number; sudah_dibayar: number; sisa_bayar: number };
+  };
 }
 
 const formatRupiah = (n: number): string => 'Rp ' + (Number(n) || 0).toLocaleString('id-ID');
@@ -83,9 +100,12 @@ export function Keuangan() {
   const [fTipe, setFTipe] = useState('semua');
   const [fDompet, setFDompet] = useState('');
   const [fPos, setFPos] = useState('');
-  const [fDari, setFDari] = useState('');
-  const [fSampai, setFSampai] = useState('');
   const [fSearch, setFSearch] = useState('');
+  const [menuFilterKas, setMenuFilterKas] = useState(false);
+  const [menuExportLpj, setMenuExportLpj] = useState<string | null>(null);
+  const [detailPengaturan, setDetailPengaturan] = useState<
+    null | 'pos-pemasukan' | 'pos-pengeluaran' | 'dompet'
+  >(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState({
@@ -123,6 +143,18 @@ export function Keuangan() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Filter Buku Kas langsung diterapkan saat pilihan berubah (tanpa tombol Filter).
+  const filterKasSiap = useState(false);
+  useEffect(() => {
+    if (!filterKasSiap[0]) {
+      filterKasSiap[1](true);
+      return;
+    }
+    const t = setTimeout(loadTransaksi, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fTipe, fDompet, fPos, fSearch]);
+
   const loadAll = async () => {
     setLoading(true);
     try {
@@ -153,7 +185,7 @@ export function Keuangan() {
   const loadRingkasan = async () => {
     try {
       const res = await fetch(
-        `${API_URL}/api/keuangan/ringkasan${queryParams({ dari: fDari, sampai: fSampai })}`,
+        `${API_URL}/api/keuangan/ringkasan`,
         { headers: authHeaders() }
       );
       if (res.ok) setRingkasan(await res.json());
@@ -169,8 +201,6 @@ export function Keuangan() {
           tipe: fTipe === 'semua' ? '' : fTipe,
           dompet_id: fDompet,
           pos_id: fPos,
-          dari: fDari,
-          sampai: fSampai,
           search: fSearch,
         })}`,
         { headers: authHeaders() }
@@ -316,46 +346,181 @@ export function Keuangan() {
     }
   };
 
-  const exportLPJ = async () => {
+  type LaporanLpj = {
+    id: string;
+    judul: string;
+    keterangan: string;
+    ambil: () => Promise<{ kolom: string[]; baris: (string | number)[][] }>;
+  };
+
+  const ambilGrup = async () => {
+    const res = await fetch(`${API_URL}/api/admin/grup`, { headers: authHeaders() });
+    if (!res.ok) throw new Error('grup');
+    const data = await res.json();
+    return ((data.data || []) as any[]).filter(
+      (g) => g.status !== 'draft' && g.status !== 'ditolak'
+    );
+  };
+
+  const daftarLaporanLpj: LaporanLpj[] = [
+    {
+      id: 'transaksi',
+      judul: 'Laporan Transaksi Keuangan',
+      keterangan: 'Seluruh transaksi pemasukan dan pengeluaran.',
+      ambil: async () => {
+        const res = await fetch(`${API_URL}/api/keuangan/lpj`, { headers: authHeaders() });
+        if (!res.ok) throw new Error('lpj');
+        const data = await res.json();
+        const rows = (data.transaksi || []) as Transaksi[];
+        return {
+          kolom: ['Tanggal', 'Tipe', 'Pos', 'Dompet', 'Nominal', 'Grup', 'Keterangan'],
+          baris: rows.map((t) => [
+            t.tanggal,
+            t.tipe,
+            t.pos_nama || '',
+            t.dompet_nama || '',
+            t.nominal,
+            t.grup_pic || t.nomor_grup || '',
+            t.keterangan || '',
+          ]),
+        };
+      },
+    },
+    {
+      id: 'per-pos',
+      judul: 'Laporan Pemasukan & Pengeluaran per Pos',
+      keterangan: 'Rekap nominal tiap pos pemasukan dan pengeluaran.',
+      ambil: async () => ({
+        kolom: ['Pos', 'Tipe', 'Total'],
+        baris: (ringkasan?.per_pos || []).map((pos) => [pos.nama, pos.tipe, pos.total]),
+      }),
+    },
+    {
+      id: 'pendaftaran-sewa',
+      judul: 'Laporan Pemasukan Pendaftaran & Sewa per Grup',
+      keterangan: 'Uang pendaftaran wajib dan uang sewa tiap grup.',
+      ambil: async () => {
+        const grup = await ambilGrup();
+        return {
+          kolom: [
+            'Kode Grup',
+            'Penanggung Jawab',
+            'Kategori',
+            'Jumlah Anggota',
+            'Uang Pendaftaran Wajib',
+            'Uang Sewa',
+            'Grand Total',
+            'Status',
+          ],
+          baris: grup.map((g) => [
+            g.nomor_grup || '',
+            g.pic_nama || '',
+            g.tipe || '',
+            g.jumlah_anggota ?? (g.anggota?.length || 0),
+            g.biaya_wajib || 0,
+            g.biaya_addon || 0,
+            g.grand_total || 0,
+            g.status || '',
+          ]),
+        };
+      },
+    },
+    {
+      id: 'tagihan',
+      judul: 'Laporan Tagihan & Pembayaran Peserta',
+      keterangan: 'Total tagihan, sudah dibayar, dan sisa bayar tiap grup.',
+      ambil: async () => {
+        const grup = await ambilGrup();
+        return {
+          kolom: [
+            'Kode Grup',
+            'Penanggung Jawab',
+            'Total Tagihan',
+            'Sudah Dibayar',
+            'Sisa Bayar',
+            'Status',
+          ],
+          baris: grup.map((g) => {
+            const total = Number(g.grand_total) || 0;
+            const dibayar = Number(g.nominal_dibayar) || 0;
+            return [
+              g.nomor_grup || '',
+              g.pic_nama || '',
+              total,
+              dibayar,
+              Math.max(total - dibayar, 0),
+              g.status || '',
+            ];
+          }),
+        };
+      },
+    },
+    {
+      id: 'dompet',
+      judul: 'Laporan Saldo per Dompet',
+      keterangan: 'Saldo akhir tiap dompet kas dan rekening.',
+      ambil: async () => ({
+        kolom: ['Dompet', 'Jenis', 'Nomor Rekening', 'Saldo'],
+        baris: (ringkasan?.per_dompet || []).map((d) => [
+          d.nama,
+          d.jenis,
+          d.nomor_rekening || '',
+          d.saldo || 0,
+        ]),
+      }),
+    },
+  ];
+
+  const eksporLaporan = async (laporan: LaporanLpj, versi: 'csv' | 'pdf') => {
+    setMenuExportLpj(null);
     try {
-      const res = await fetch(`${API_URL}/api/keuangan/lpj${queryParams({ dari: fDari, sampai: fSampai })}`, {
-        headers: authHeaders(),
-      });
-      if (!res.ok) {
-        setToast({ type: 'error', message: 'Gagal mengambil data LPJ.' });
-        return;
+      const { kolom, baris } = await laporan.ambil();
+      if (versi === 'csv') {
+        const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+        const csv =
+          '\uFEFF' + [kolom.map(esc).join(','), ...baris.map((r) => r.map(esc).join(','))].join('\r\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${laporan.id}-${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setToast({ type: 'success', message: `CSV ${laporan.judul} berhasil diunduh.` });
+      } else {
+        const escHtml = (v: string | number) =>
+          String(v)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+        const w = window.open('', '_blank');
+        if (!w) {
+          setToast({ type: 'error', message: 'Izinkan pop-up untuk ekspor PDF.' });
+          return;
+        }
+        w.document.write(`<!doctype html><html><head><title>${escHtml(laporan.judul)}</title>
+<style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}h1{font-size:18px;margin:0 0 16px}
+table{width:100%;border-collapse:collapse;font-size:12px}th{background:#06305d;color:#fff;text-align:left;padding:8px}
+td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
+<h1>${escHtml(laporan.judul)}</h1>
+<table><thead><tr><th>No</th>${kolom.map((k) => `<th>${escHtml(k)}</th>`).join('')}</tr></thead>
+<tbody>${baris
+          .map(
+            (r, i) =>
+              `<tr><td>${i + 1}</td>${r.map((c) => `<td>${escHtml(c)}</td>`).join('')}</tr>`
+          )
+          .join('')}</tbody></table>
+<script>window.onload=function(){window.print()}<\/script></body></html>`);
+        w.document.close();
       }
-      const data = await res.json();
-      const rows = (data.transaksi || []) as Transaksi[];
-      const header = ['Tanggal', 'Tipe', 'Pos', 'Dompet', 'Nominal', 'Grup', 'Keterangan'];
-      const lines = [header.join(',')];
-      for (const t of rows) {
-        const cells = [
-          t.tanggal,
-          t.tipe,
-          t.pos_nama || '',
-          t.dompet_nama || '',
-          String(t.nominal),
-          t.grup_pic || t.nomor_grup || '',
-          t.keterangan || '',
-        ].map((v) => `"${String(v).replace(/"/g, '""')}"`);
-        lines.push(cells.join(','));
-      }
-      const csv = '\uFEFF' + lines.join('\r\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `lpj-keuangan-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setToast({ type: 'success', message: 'CSV LPJ berhasil diunduh.' });
     } catch {
-      setToast({ type: 'error', message: 'Terjadi kesalahan saat ekspor.' });
+      setToast({ type: 'error', message: 'Gagal mengambil data laporan.' });
     }
   };
 
   const filteredTransaksi = transaksi;
+
+  // Ringkasan: hanya agregat pemasukan pendaftaran, non-pendaftaran, pengeluaran per pos, dan dompet.
 
   // =========================================================================
   const TabButton = ({ id, label }: { id: Tab; label: string }) => (
@@ -386,18 +551,19 @@ export function Keuangan() {
       type="button"
       onClick={() => pilihTabKeuangan(id)}
       aria-current={tab === id ? 'page' : undefined}
-      className={`flex flex-col items-center justify-center flex-1 py-1 transition duration-150 active:scale-90 cursor-pointer ${
+      aria-label={label}
+      className={`flex flex-col items-center justify-center flex-1 min-w-0 h-full px-0.5 py-1.5 transition duration-150 active:scale-90 cursor-pointer ${
         tab === id ? 'text-[#06305d]' : 'text-slate-400 hover:text-slate-600'
       }`}
     >
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         {icon}
       </svg>
-      <span className="text-[9.5px] font-semibold tracking-tight mt-0.5">{label}</span>
+      <span className="text-[9.5px] leading-none font-semibold tracking-tight whitespace-nowrap mt-1">{label}</span>
       {tab === id ? (
-        <span className="w-1.5 h-1.5 bg-[#06305d] rounded-full mt-0.5" />
+        <span className="w-1.5 h-1.5 shrink-0 bg-[#06305d] rounded-full mt-1" />
       ) : (
-        <span className="w-1.5 h-1.5 mt-0.5 opacity-0" />
+        <span className="w-1.5 h-1.5 shrink-0 mt-1 opacity-0" />
       )}
     </button>
   );
@@ -425,67 +591,31 @@ export function Keuangan() {
         </button>
       </div>
 
-      {/* Ringkasan kartu */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white rounded-2xl p-4 border border-emerald-200 shadow-xs">
-          <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide">Total Pemasukan</p>
-          <p className="text-xl font-black text-emerald-800 mt-1">{formatRupiah(ringkasan?.total_pemasukan || 0)}</p>
+      {/* Ringkasan kartu: angka utama kas keseluruhan, hanya di tab Ringkasan.
+          Di Buku Kas tidak ada card saldo/total, cukup search, filter, dan data. */}
+      {tab === 'ringkasan' && (
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <div className="order-2 sm:order-none bg-white rounded-2xl p-3 sm:p-4 border border-emerald-200 shadow-xs min-w-0">
+          <p className="text-[10px] sm:text-[11px] font-bold text-emerald-700 uppercase tracking-wide">Total Pemasukan</p>
+          <p className="text-base sm:text-xl font-black text-emerald-800 mt-1 tabular-nums break-words">{formatRupiah(ringkasan?.total_pemasukan || 0)}</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">{ringkasan?.jumlah_pemasukan || 0} transaksi</p>
         </div>
-        <div className="bg-white rounded-2xl p-4 border border-rose-200 shadow-xs">
-          <p className="text-[11px] font-bold text-rose-700 uppercase tracking-wide">Total Pengeluaran</p>
-          <p className="text-xl font-black text-rose-800 mt-1">{formatRupiah(ringkasan?.total_pengeluaran || 0)}</p>
+        <div className="order-3 sm:order-none bg-white rounded-2xl p-3 sm:p-4 border border-rose-200 shadow-xs min-w-0">
+          <p className="text-[10px] sm:text-[11px] font-bold text-rose-700 uppercase tracking-wide">Total Pengeluaran</p>
+          <p className="text-base sm:text-xl font-black text-rose-800 mt-1 tabular-nums break-words">{formatRupiah(ringkasan?.total_pengeluaran || 0)}</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">{ringkasan?.jumlah_pengeluaran || 0} transaksi</p>
         </div>
-        <div className="bg-white rounded-2xl p-4 border border-[#06305d]/20 shadow-xs">
-          <p className="text-[11px] font-bold text-[#06305d] uppercase tracking-wide">Saldo (periode)</p>
-          <p className="text-xl font-black text-[#06305d] mt-1">{formatRupiah(ringkasan?.saldo || 0)}</p>
+        <div className="order-1 sm:order-none col-span-2 sm:col-span-1 bg-white rounded-2xl p-3 sm:p-4 border border-[#06305d]/20 shadow-xs min-w-0">
+          <p className="text-[10px] sm:text-[11px] font-bold text-[#06305d] uppercase tracking-wide">Saldo</p>
+          <p className="text-xl font-black text-[#06305d] mt-1 tabular-nums break-words">{formatRupiah(ringkasan?.saldo || 0)}</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">Pemasukan dikurangi pengeluaran</p>
         </div>
       </div>
-
-      {/* Filter tanggal global */}
-      <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-xs flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold text-slate-500 uppercase">Dari</span>
-          <input
-            type="date"
-            value={fDari}
-            onChange={(e) => setFDari(e.target.value)}
-            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-          />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold text-slate-500 uppercase">Sampai</span>
-          <input
-            type="date"
-            value={fSampai}
-            onChange={(e) => setFSampai(e.target.value)}
-            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-          />
-        </label>
-        <button
-          type="button"
-          onClick={refresh}
-          className="px-4 py-2 bg-[#06305d] hover:bg-[#0a4583] text-white rounded-lg text-xs font-bold cursor-pointer"
-        >
-          Terapkan
-        </button>
-        {(fDari || fSampai) && (
-          <button
-            type="button"
-            onClick={() => {
-              setFDari('');
-              setFSampai('');
-              setTimeout(refresh, 0);
-            }}
-            className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold cursor-pointer"
-          >
-            Reset
-          </button>
-        )}
-      </div>
+      )}
 
       {/* Tab bar desktop; di mobile diganti bottom navbar khusus keuangan */}
       <div className="hidden md:flex flex-wrap gap-2">
-        <TabButton id="ringkasan" label="Ringkasan Saldo" />
+        <TabButton id="ringkasan" label="Ringkasan" />
         <TabButton id="transaksi" label="Buku Kas" />
         <TabButton id="lpj" label="LPJ" />
         <TabButton id="pengaturan" label="Dompet & Pos" />
@@ -496,20 +626,116 @@ export function Keuangan() {
           <div className="inline-block animate-spin rounded-full h-7 w-7 border-3 border-[#06305d] border-t-transparent"></div>
         </div>
       ) : tab === 'ringkasan' ? (
+        /* Ringkasan saja: agregat seluruh laporan keuangan.
+           Rincian transaksi ada di Buku Kas, LPJ rinci di tab LPJ,
+           pengaturan pos/dompet di tab Pengaturan. */
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
-            <h2 className="text-sm font-black text-slate-900 mb-3">Saldo per Dompet</h2>
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs lg:col-span-2">
+            <h2 className="text-sm font-black text-slate-900 mb-2">Pemasukan</h2>
+            <div className="text-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400 mt-1 mb-1">
+                Pemasukan dari Pendaftaran
+              </p>
+              <div className="flex items-baseline justify-between gap-3 py-2 border-b border-slate-100">
+                <span className="text-slate-600">Uang Pendaftaran Wajib</span>
+                <span className="font-bold text-emerald-700 tabular-nums text-right">
+                  {formatRupiah(ringkasan?.rincian_pemasukan?.pendaftaran.sudah_dibayar || 0)}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-3 py-2 border-b border-slate-100">
+                <span className="text-slate-600">Uang Sewa</span>
+                <span className="font-bold text-emerald-700 tabular-nums text-right">
+                  {formatRupiah(ringkasan?.rincian_pemasukan?.sewa.sudah_dibayar || 0)}
+                </span>
+              </div>
+
+              <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400 mt-3 mb-1">
+                Pemasukan Non-Pendaftaran
+              </p>
+              {(ringkasan?.per_pos || [])
+                .filter(
+                  (pos) =>
+                    pos.tipe === 'pemasukan' &&
+                    pos.id !== 'pos_pendaftaran' &&
+                    pos.nama.toLowerCase() !== 'pendaftaran'
+                )
+                .map((pos) => (
+                  <div
+                    key={pos.id}
+                    className="flex items-baseline justify-between gap-3 py-2 border-b border-slate-100"
+                  >
+                    <span className="text-slate-600">{pos.nama}</span>
+                    <span className="font-bold text-emerald-700 tabular-nums text-right">
+                      {formatRupiah(pos.total)}
+                    </span>
+                  </div>
+                ))}
+              <div className="flex items-baseline justify-between gap-3 py-2">
+                <span className="font-bold text-slate-800">Total Pemasukan</span>
+                <span className="font-black text-[#06305d] tabular-nums text-right">
+                  {formatRupiah(
+                    (ringkasan?.rincian_pemasukan?.pendaftaran.sudah_dibayar || 0) +
+                      (ringkasan?.rincian_pemasukan?.sewa.sudah_dibayar || 0) +
+                      (ringkasan?.per_pos || [])
+                        .filter(
+                          (pos) =>
+                            pos.tipe === 'pemasukan' &&
+                            pos.id !== 'pos_pendaftaran' &&
+                            pos.nama.toLowerCase() !== 'pendaftaran'
+                        )
+                        .reduce((jumlah, pos) => jumlah + (Number(pos.total) || 0), 0)
+                  )}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs lg:col-span-2">
+            <div className="flex items-baseline justify-between gap-3 mb-3">
+              <h2 className="text-sm font-black text-slate-900">Pengeluaran</h2>
+            </div>
+            <div className="text-xs">
+              {(ringkasan?.per_pos || [])
+                .filter((pos) => pos.tipe === 'pengeluaran')
+                .map((pos) => (
+                  <div
+                    key={pos.id}
+                    className="flex items-baseline justify-between gap-3 py-2 border-b border-slate-100"
+                  >
+                    <span className="text-slate-600">{pos.nama}</span>
+                    <span className="font-bold text-rose-700 tabular-nums text-right">
+                      {formatRupiah(pos.total)}
+                    </span>
+                  </div>
+                ))}
+              {(ringkasan?.per_pos || []).filter((pos) => pos.tipe === 'pengeluaran').length === 0 && (
+                <p className="text-xs text-slate-400 italic">Belum ada pos pengeluaran.</p>
+              )}
+              <div className="flex items-baseline justify-between gap-3 py-2">
+                <span className="font-bold text-slate-800">Total Pengeluaran</span>
+                <span className="font-black text-[#06305d] tabular-nums text-right">
+                  {formatRupiah(ringkasan?.total_pengeluaran || 0)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs lg:col-span-2">
+            <div className="flex items-baseline justify-between gap-3 mb-3">
+              <h2 className="text-sm font-black text-slate-900">Saldo per Dompet</h2>
+              <span className="text-[10px] font-semibold text-slate-400">semua waktu</span>
+            </div>
             <div className="space-y-2">
               {(ringkasan?.per_dompet || []).map((d) => (
-                <div key={d.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
-                  <div>
+                <div key={d.id} className="flex items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
+                  <div className="min-w-0">
                     <p className="font-bold text-slate-800 text-sm">{d.nama}</p>
                     <p className="text-[11px] text-slate-500 capitalize">
                       {d.jenis}
                       {d.nomor_rekening ? ` • ${d.nomor_rekening}` : ''}
                     </p>
                   </div>
-                  <span className="font-black text-[#06305d] text-sm">{formatRupiah(d.saldo || 0)}</span>
+                  <span className="font-black text-[#06305d] text-sm tabular-nums text-right">{formatRupiah(d.saldo || 0)}</span>
                 </div>
               ))}
               {(ringkasan?.per_dompet || []).length === 0 && (
@@ -518,60 +744,158 @@ export function Keuangan() {
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
-            <h2 className="text-sm font-black text-slate-900 mb-3">Rekap per Pos (periode)</h2>
-            <div className="space-y-1.5">
-              {(ringkasan?.per_pos || []).map((p) => (
-                <div key={p.id} className="flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-2">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        p.tipe === 'pemasukan' ? 'bg-emerald-500' : 'bg-rose-500'
-                      }`}
-                    />
-                    <span className="text-slate-700">{p.nama}</span>
-                  </span>
-                  <span className={`font-bold ${p.tipe === 'pemasukan' ? 'text-emerald-700' : 'text-rose-700'}`}>
-                    {formatRupiah(p.total)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       ) : tab === 'transaksi' ? (
         <div className="space-y-3">
-          <div className="bg-white rounded-2xl p-3 border border-slate-200 shadow-xs flex flex-wrap gap-2">
+          <div className="flex items-center gap-2">
             <input
-              type="text"
+              type="search"
               placeholder="Cari keterangan / grup..."
               value={fSearch}
               onChange={(e) => setFSearch(e.target.value)}
-              className="flex-1 min-w-[160px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              className="min-w-0 flex-1 min-h-[44px] rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#06305d] focus:outline-none"
             />
-            <select value={fTipe} onChange={(e) => setFTipe(e.target.value)} className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-              <option value="semua">Semua Tipe</option>
-              <option value="pemasukan">Pemasukan</option>
-              <option value="pengeluaran">Pengeluaran</option>
-            </select>
-            <select value={fDompet} onChange={(e) => setFDompet(e.target.value)} className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-              <option value="">Semua Dompet</option>
-              {dompet.map((d) => (
-                <option key={d.id} value={d.id}>{d.nama}</option>
-              ))}
-            </select>
-            <select value={fPos} onChange={(e) => setFPos(e.target.value)} className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-              <option value="">Semua Pos</option>
-              {pos.map((p) => (
-                <option key={p.id} value={p.id}>{p.nama}</option>
-              ))}
-            </select>
-            <button type="button" onClick={loadTransaksi} className="px-4 py-2 bg-[#06305d] text-white rounded-lg text-xs font-bold cursor-pointer">
-              Filter
-            </button>
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                aria-haspopup="true"
+                aria-expanded={menuFilterKas}
+                aria-label="Filter buku kas"
+                title="Filter buku kas"
+                onClick={() => setMenuFilterKas((v) => !v)}
+                className={`flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-[11px] sm:text-xs font-bold transition ${
+                  fTipe === 'semua' && !fDompet && !fPos
+                    ? 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                    : 'border-[#06305d] bg-[#06305d] text-white'
+                }`}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" />
+                </svg>
+                <span className="hidden sm:inline">Filter</span>
+              </button>
+              {menuFilterKas && (
+                <div className="absolute right-0 top-full z-20 mt-1 w-64 space-y-3 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+                  <label className="block">
+                    <span className="text-[10px] font-bold uppercase text-slate-500">Tipe</span>
+                    <select
+                      value={fTipe}
+                      onChange={(e) => setFTipe(e.target.value)}
+                      className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs"
+                    >
+                      <option value="semua">Semua Tipe</option>
+                      <option value="pemasukan">Pemasukan</option>
+                      <option value="pengeluaran">Pengeluaran</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] font-bold uppercase text-slate-500">Dompet</span>
+                    <select
+                      value={fDompet}
+                      onChange={(e) => setFDompet(e.target.value)}
+                      className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs"
+                    >
+                      <option value="">Semua Dompet</option>
+                      {dompet.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.nama}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] font-bold uppercase text-slate-500">Pos</span>
+                    <select
+                      value={fPos}
+                      onChange={(e) => setFPos(e.target.value)}
+                      className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs"
+                    >
+                      <option value="">Semua Pos</option>
+                      {pos.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.nama}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {(fTipe !== 'semua' || fDompet || fPos) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFTipe('semua');
+                        setFDompet('');
+                        setFPos('');
+                      }}
+                      className="w-full min-h-[44px] rounded-lg bg-slate-100 text-xs font-bold text-slate-600 transition hover:bg-slate-200"
+                    >
+                      Reset Filter
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+          {/* Mobile: card per transaksi */}
+          <div className="space-y-2 lg:hidden">
+            {filteredTransaksi.map((t) => (
+              <div
+                key={t.id}
+                className={`bg-white rounded-2xl p-3 border border-slate-200 shadow-xs ${t.dibatalkan ? 'opacity-50 line-through' : ''}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-800 text-sm truncate">{t.pos_nama}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {t.keterangan || '-'}
+                      {t.grup_pic ? ` • ${t.grup_pic}` : ''}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {formatTanggal(t.tanggal)} • {t.dompet_nama}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 font-black tabular-nums text-sm ${t.tipe === 'pemasukan' ? 'text-emerald-700' : 'text-rose-700'}`}
+                  >
+                    {t.tipe === 'pemasukan' ? '+' : '-'} {formatRupiah(t.nominal)}
+                  </span>
+                </div>
+                {(!t.dibatalkan && !t.grup_id && !t.reversal_of) || t.grup_id ? (
+                  <div className="mt-2 flex justify-end">
+                    {!t.dibatalkan && !t.grup_id && !t.reversal_of ? (
+                      <button
+                        type="button"
+                        onClick={() => batalTransaksi(t)}
+                        className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-[11px] font-semibold cursor-pointer"
+                      >
+                        Batalkan
+                      </button>
+                    ) : (
+                      <span className="text-[10px] text-slate-400">via Verifikasi</span>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+            {filteredTransaksi.length === 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center shadow-xs">
+                <p className="text-xs text-slate-400 italic">Belum ada transaksi.</p>
+              </div>
+            )}
+          </div>
+
+          {/* Desktop: tabel */}
+          <div className="hidden bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto lg:block">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
@@ -623,54 +947,169 @@ export function Keuangan() {
           </div>
         </div>
       ) : tab === 'lpj' ? (
-        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-black text-slate-900">Laporan Pertanggungjawaban</h2>
-              <p className="text-xs text-slate-500">
-                Periode: {fDari ? formatTanggal(fDari) : 'awal'} – {fSampai ? formatTanggal(fSampai) : 'sekarang'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={exportLPJ}
-              className="px-4 py-2 bg-[#06305d] hover:bg-[#0a4583] text-white rounded-lg text-xs font-bold cursor-pointer"
+        <div className="space-y-3">
+          {daftarLaporanLpj.map((laporan) => (
+            <div
+              key={laporan.id}
+              className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs"
             >
-              ⬇ Ekspor CSV
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-black text-slate-900">{laporan.judul}</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">{laporan.keterangan}</p>
+                </div>
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    aria-haspopup="true"
+                    aria-expanded={menuExportLpj === laporan.id}
+                    onClick={() =>
+                      setMenuExportLpj((v) => (v === laporan.id ? null : laporan.id))
+                    }
+                    className="min-h-[44px] px-4 bg-[#06305d] hover:bg-[#0a4583] text-white rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    Export
+                  </button>
+                  {menuExportLpj === laporan.id && (
+                    <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-20 mt-1 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => eksporLaporan(laporan, 'csv')}
+                        className="block w-full px-4 py-3 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Versi CSV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => eksporLaporan(laporan, 'pdf')}
+                        className="block w-full px-4 py-3 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Versi PDF
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : detailPengaturan === null ? (
+        <div className="space-y-3">
+          {(
+            [
+              {
+                id: 'pos-pemasukan' as const,
+                judul: 'Kelola Pos Pemasukan',
+                keterangan: `${pos.filter((p) => p.tipe === 'pemasukan').length} pos pemasukan`,
+              },
+              {
+                id: 'pos-pengeluaran' as const,
+                judul: 'Kelola Pos Pengeluaran',
+                keterangan: `${pos.filter((p) => p.tipe === 'pengeluaran').length} pos pengeluaran`,
+              },
+              {
+                id: 'dompet' as const,
+                judul: 'Kelola Dompet',
+                keterangan: `${dompet.length} dompet kas dan rekening`,
+              },
+            ]
+          ).map((menu) => (
+            <button
+              key={menu.id}
+              type="button"
+              onClick={() => setDetailPengaturan(menu.id)}
+              className="w-full text-left bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs hover:border-[#06305d] transition cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-black text-slate-900">{menu.judul}</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">{menu.keterangan}</p>
+                </div>
+                <span aria-hidden="true" className="text-slate-400 text-lg shrink-0">
+                  ›
+                </span>
+              </div>
             </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="bg-emerald-50 rounded-xl p-3 border border-emerald-200">
-              <p className="text-[11px] font-bold text-emerald-700">Pemasukan</p>
-              <p className="text-lg font-black text-emerald-800">{formatRupiah(ringkasan?.total_pemasukan || 0)}</p>
-            </div>
-            <div className="bg-rose-50 rounded-xl p-3 border border-rose-200">
-              <p className="text-[11px] font-bold text-rose-700">Pengeluaran</p>
-              <p className="text-lg font-black text-rose-800">{formatRupiah(ringkasan?.total_pengeluaran || 0)}</p>
-            </div>
-            <div className="bg-slate-50 rounded-xl p-3 border border-slate-200">
-              <p className="text-[11px] font-bold text-slate-600">Saldo</p>
-              <p className="text-lg font-black text-[#06305d]">{formatRupiah(ringkasan?.saldo || 0)}</p>
-            </div>
-          </div>
-          <p className="text-xs text-slate-500">
-            Tekan "Ekspor CSV" untuk mengunduh rincian transaksi sesuai periode filter di atas.
-          </p>
+          ))}
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Dompet */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-black text-slate-900">Dompet</h2>
-              <button type="button" onClick={() => setDompetFormOpen(true)} className="text-xs font-bold text-[#06305d] hover:underline cursor-pointer">
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => setDetailPengaturan(null)}
+            className="min-h-[44px] text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
+          >
+            ← Kembali ke Pengaturan
+          </button>
+          {(['pemasukan', 'pengeluaran'] as const)
+              .filter((tipe) => detailPengaturan === `pos-${tipe}`)
+              .map((tipe) => (
+            <div
+              key={tipe}
+              className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-black text-slate-900 capitalize">
+                  Kelola Pos {tipe}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPosForm({ nama: '', tipe, deskripsi: '' });
+                    setPosFormOpen(true);
+                  }}
+                  className="min-h-[44px] px-3 text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
+                >
+                  + Tambah
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {pos
+                  .filter((p) => p.tipe === tipe)
+                  .map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-3 text-xs px-3 py-2 bg-slate-50 rounded-lg border border-slate-100"
+                    >
+                      <span className={p.aktif ? 'text-slate-700 font-semibold' : 'text-slate-400 line-through'}>
+                        {p.nama}
+                        {p.aktif ? '' : ' (nonaktif)'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => togglePosAktif(p)}
+                        className="min-h-[36px] px-2 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        {p.aktif ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                    </div>
+                  ))}
+                {pos.filter((p) => p.tipe === tipe).length === 0 && (
+                  <p className="text-xs text-slate-400 italic">Belum ada pos {tipe}.</p>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {detailPengaturan === 'dompet' && (
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-sm font-black text-slate-900">Kelola Dompet</h2>
+              <button
+                type="button"
+                onClick={() => setDompetFormOpen(true)}
+                className="min-h-[44px] px-3 text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
+              >
                 + Tambah
               </button>
             </div>
             <div className="space-y-2">
               {dompet.map((d) => (
-                <div key={d.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
-                  <div>
+                <div
+                  key={d.id}
+                  className="flex items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-slate-100"
+                >
+                  <div className="min-w-0">
                     <p className="font-bold text-slate-800 text-sm">
                       {d.nama}
                       {d.aktif ? '' : ' (nonaktif)'}
@@ -684,45 +1123,18 @@ export function Keuangan() {
                   <button
                     type="button"
                     onClick={() => toggleDompetAktif(d)}
-                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    className="min-h-[36px] px-2 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer shrink-0"
                   >
                     {d.aktif ? 'Nonaktifkan' : 'Aktifkan'}
                   </button>
                 </div>
               ))}
+              {dompet.length === 0 && (
+                <p className="text-xs text-slate-400 italic">Belum ada dompet.</p>
+              )}
             </div>
           </div>
-
-          {/* Pos */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-black text-slate-900">Pos Kas</h2>
-              <button type="button" onClick={() => setPosFormOpen(true)} className="text-xs font-bold text-[#06305d] hover:underline cursor-pointer">
-                + Tambah
-              </button>
-            </div>
-            {(['pemasukan', 'pengeluaran'] as const).map((tipe) => (
-              <div key={tipe}>
-                <p className="text-[11px] font-bold text-slate-500 uppercase mb-1">{tipe}</p>
-                <div className="space-y-1.5">
-                  {pos
-                    .filter((p) => p.tipe === tipe)
-                    .map((p) => (
-                      <div key={p.id} className="flex items-center justify-between text-xs px-2 py-1.5 bg-slate-50 rounded-lg">
-                        <span className={`${p.aktif ? 'text-slate-700' : 'text-slate-400 line-through'}`}>{p.nama}</span>
-                        <button
-                          type="button"
-                          onClick={() => togglePosAktif(p)}
-                          className="text-[10px] font-semibold text-slate-400 hover:text-slate-700 cursor-pointer"
-                        >
-                          {p.aktif ? 'Nonaktif' : 'Aktifkan'}
-                        </button>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            ))}
-          </div>
+          )}
         </div>
       )}
 
@@ -889,7 +1301,7 @@ export function Keuangan() {
             </svg>
             <div className="flex-1 bg-white rounded-r-3xl border-t border-b border-r border-slate-200/90" />
           </div>
-          <nav className="relative z-10 w-full h-16 flex items-center justify-between px-1" aria-label="Navigasi keuangan">
+          <nav className="relative z-10 w-full h-16 flex items-stretch justify-between px-1" aria-label="Navigasi keuangan">
             <NavKeuanganItem
               id="ringkasan"
               label="Ringkasan"
@@ -906,7 +1318,7 @@ export function Keuangan() {
                 onClick={openCatatTransaksi}
                 title="Catat Transaksi"
                 aria-label="Catat Transaksi"
-                className="group absolute -top-7 left-1/2 -translate-x-1/2 flex flex-col items-center active:scale-95 transition-transform z-20 cursor-pointer"
+                className="group absolute -top-7 left-1/2 -translate-x-1/2 w-[58px] h-[58px] rounded-full active:scale-95 transition-transform z-20 cursor-pointer"
               >
                 <div className="w-[58px] h-[58px] rounded-full flex items-center justify-center text-white shadow-xl transition-all duration-200 border-[3.5px] border-white bg-gradient-to-tr from-emerald-700 to-emerald-500 shadow-emerald-900/30 group-hover:scale-105">
                   <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
@@ -914,7 +1326,6 @@ export function Keuangan() {
                   </svg>
                 </div>
               </button>
-              <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[9.5px] font-semibold tracking-tight text-slate-500">Catat</span>
             </div>
             <NavKeuanganItem
               id="lpj"

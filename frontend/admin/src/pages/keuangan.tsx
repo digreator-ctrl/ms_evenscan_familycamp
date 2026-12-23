@@ -106,6 +106,7 @@ export function Keuangan() {
   const [detailPengaturan, setDetailPengaturan] = useState<
     null | 'pos-pemasukan' | 'pos-pengeluaran' | 'dompet'
   >(null);
+  const [searchPengaturan, setSearchPengaturan] = useState('');
 
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState({
@@ -118,6 +119,7 @@ export function Keuangan() {
   });
 
   const [dompetFormOpen, setDompetFormOpen] = useState(false);
+  const [editDompetId, setEditDompetId] = useState<string | null>(null);
   const [dompetForm, setDompetForm] = useState({
     nama: '',
     jenis: 'rekening' as 'tunai' | 'rekening',
@@ -126,6 +128,7 @@ export function Keuangan() {
   });
 
   const [posFormOpen, setPosFormOpen] = useState(false);
+  const [editPosId, setEditPosId] = useState<string | null>(null);
   const [posForm, setPosForm] = useState({
     nama: '',
     tipe: 'pengeluaran' as 'pemasukan' | 'pengeluaran',
@@ -276,19 +279,23 @@ export function Keuangan() {
       return;
     }
     try {
-      const res = await fetch(`${API_URL}/api/keuangan/dompet`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        body: JSON.stringify(dompetForm),
-      });
+      const res = await fetch(
+        editDompetId ? `${API_URL}/api/keuangan/dompet/${editDompetId}` : `${API_URL}/api/keuangan/dompet`,
+        {
+          method: editDompetId ? 'PATCH' : 'POST',
+          headers: authHeaders(true),
+          body: JSON.stringify(dompetForm),
+        }
+      );
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setToast({ type: 'success', message: 'Dompet berhasil ditambahkan.' });
+        setToast({ type: 'success', message: editDompetId ? 'Dompet berhasil diubah.' : 'Dompet berhasil ditambahkan.' });
         setDompetFormOpen(false);
+        setEditDompetId(null);
         setDompetForm({ nama: '', jenis: 'rekening', nomor_rekening: '', atas_nama: '' });
         await loadAll();
       } else {
-        setToast({ type: 'error', message: data.error || 'Gagal menambah dompet.' });
+        setToast({ type: 'error', message: data.error || 'Gagal menyimpan dompet.' });
       }
     } catch {
       setToast({ type: 'error', message: 'Terjadi kesalahan jaringan.' });
@@ -314,19 +321,23 @@ export function Keuangan() {
       return;
     }
     try {
-      const res = await fetch(`${API_URL}/api/keuangan/pos`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        body: JSON.stringify(posForm),
-      });
+      const res = await fetch(
+        editPosId ? `${API_URL}/api/keuangan/pos/${editPosId}` : `${API_URL}/api/keuangan/pos`,
+        {
+          method: editPosId ? 'PATCH' : 'POST',
+          headers: authHeaders(true),
+          body: JSON.stringify(posForm),
+        }
+      );
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setToast({ type: 'success', message: 'Pos berhasil ditambahkan.' });
+        setToast({ type: 'success', message: editPosId ? 'Pos berhasil diubah.' : 'Pos berhasil ditambahkan.' });
         setPosFormOpen(false);
+        setEditPosId(null);
         setPosForm({ nama: '', tipe: 'pengeluaran', deskripsi: '' });
         await loadAll();
       } else {
-        setToast({ type: 'error', message: data.error || 'Gagal menambah pos.' });
+        setToast({ type: 'error', message: data.error || 'Gagal menyimpan pos.' });
       }
     } catch {
       setToast({ type: 'error', message: 'Terjadi kesalahan jaringan.' });
@@ -570,13 +581,6 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
 
   return (
     <div className="space-y-6">
-      {/* Tombol kembali ke dashboard utama (mobile saja) */}
-      <Link to="/" className="md:hidden inline-flex items-center gap-1.5 text-xs font-bold text-[#06305d] active:scale-95 transition">
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M15 19l-7-7 7-7" />
-        </svg>
-        Kembali
-      </Link>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Keuangan & LPJ</h1>
@@ -1017,7 +1021,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
             <button
               key={menu.id}
               type="button"
-              onClick={() => setDetailPengaturan(menu.id)}
+              onClick={() => { setSearchPengaturan(''); setDetailPengaturan(menu.id); }}
               className="w-full text-left bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs hover:border-[#06305d] transition cursor-pointer"
             >
               <div className="flex items-center justify-between gap-3">
@@ -1031,12 +1035,21 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
               </div>
             </button>
           ))}
+          <Link
+            to="/"
+            className="flex items-center justify-center gap-2 w-full min-h-[48px] mt-6 bg-red-600 hover:bg-red-700 text-white rounded-2xl px-4 py-3 text-sm font-bold shadow-xs transition active:scale-[0.99]"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M15 19l-7-7 7-7" />
+            </svg>
+            Kembali ke Halaman Utama Admin
+          </Link>
         </div>
       ) : (
         <div className="space-y-3">
           <button
             type="button"
-            onClick={() => setDetailPengaturan(null)}
+            onClick={() => { setSearchPengaturan(''); setDetailPengaturan(null); }}
             className="min-h-[44px] text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
           >
             ← Kembali ke Pengaturan
@@ -1055,6 +1068,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
                 <button
                   type="button"
                   onClick={() => {
+                    setEditPosId(null);
                     setPosForm({ nama: '', tipe, deskripsi: '' });
                     setPosFormOpen(true);
                   }}
@@ -1063,9 +1077,21 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
                   + Tambah
                 </button>
               </div>
+              <input
+                type="text"
+                value={searchPengaturan}
+                onChange={(e) => setSearchPengaturan(e.target.value)}
+                placeholder={`Cari pos ${tipe}...`}
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+              />
               <div className="space-y-1.5">
                 {pos
                   .filter((p) => p.tipe === tipe)
+                  .filter(
+                    (p) =>
+                      p.nama.toLowerCase().includes(searchPengaturan.trim().toLowerCase()) ||
+                      (p.deskripsi || '').toLowerCase().includes(searchPengaturan.trim().toLowerCase())
+                  )
                   .map((p) => (
                     <div
                       key={p.id}
@@ -1075,6 +1101,18 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
                         {p.nama}
                         {p.aktif ? '' : ' (nonaktif)'}
                       </span>
+                      <span className="flex items-center shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditPosId(p.id);
+                          setPosForm({ nama: p.nama, tipe: p.tipe, deskripsi: p.deskripsi || '' });
+                          setPosFormOpen(true);
+                        }}
+                        className="min-h-[36px] px-2 text-[11px] font-semibold text-[#06305d] hover:underline cursor-pointer"
+                      >
+                        Edit
+                      </button>
                       <button
                         type="button"
                         onClick={() => togglePosAktif(p)}
@@ -1082,11 +1120,22 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
                       >
                         {p.aktif ? 'Nonaktifkan' : 'Aktifkan'}
                       </button>
+                      </span>
                     </div>
                   ))}
                 {pos.filter((p) => p.tipe === tipe).length === 0 && (
                   <p className="text-xs text-slate-400 italic">Belum ada pos {tipe}.</p>
                 )}
+                {pos.filter((p) => p.tipe === tipe).length > 0 &&
+                  pos
+                    .filter((p) => p.tipe === tipe)
+                    .filter(
+                      (p) =>
+                        p.nama.toLowerCase().includes(searchPengaturan.trim().toLowerCase()) ||
+                        (p.deskripsi || '').toLowerCase().includes(searchPengaturan.trim().toLowerCase())
+                    ).length === 0 && (
+                    <p className="text-xs text-slate-400 italic">Tidak ada pos {tipe} yang cocok dengan pencarian.</p>
+                  )}
               </div>
             </div>
           ))}
@@ -1097,14 +1146,32 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
               <h2 className="text-sm font-black text-slate-900">Kelola Dompet</h2>
               <button
                 type="button"
-                onClick={() => setDompetFormOpen(true)}
+                onClick={() => {
+                  setEditDompetId(null);
+                  setDompetForm({ nama: '', jenis: 'rekening', nomor_rekening: '', atas_nama: '' });
+                  setDompetFormOpen(true);
+                }}
                 className="min-h-[44px] px-3 text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
               >
                 + Tambah
               </button>
             </div>
+            <input
+              type="text"
+              value={searchPengaturan}
+              onChange={(e) => setSearchPengaturan(e.target.value)}
+              placeholder="Cari dompet..."
+              className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+            />
             <div className="space-y-2">
-              {dompet.map((d) => (
+              {dompet
+                .filter((d) =>
+                  [d.nama, d.jenis, d.nomor_rekening || '', d.atas_nama || '']
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(searchPengaturan.trim().toLowerCase())
+                )
+                .map((d) => (
                 <div
                   key={d.id}
                   className="flex items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-slate-100"
@@ -1120,6 +1187,23 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
                       {d.atas_nama ? ` • ${d.atas_nama}` : ''}
                     </p>
                   </div>
+                  <span className="flex items-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditDompetId(d.id);
+                      setDompetForm({
+                        nama: d.nama,
+                        jenis: d.jenis,
+                        nomor_rekening: d.nomor_rekening || '',
+                        atas_nama: d.atas_nama || '',
+                      });
+                      setDompetFormOpen(true);
+                    }}
+                    className="min-h-[36px] px-2 text-[11px] font-semibold text-[#06305d] hover:underline cursor-pointer"
+                  >
+                    Edit
+                  </button>
                   <button
                     type="button"
                     onClick={() => toggleDompetAktif(d)}
@@ -1127,11 +1211,21 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
                   >
                     {d.aktif ? 'Nonaktifkan' : 'Aktifkan'}
                   </button>
+                  </span>
                 </div>
               ))}
               {dompet.length === 0 && (
                 <p className="text-xs text-slate-400 italic">Belum ada dompet.</p>
               )}
+              {dompet.length > 0 &&
+                dompet.filter((d) =>
+                  [d.nama, d.jenis, d.nomor_rekening || '', d.atas_nama || '']
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(searchPengaturan.trim().toLowerCase())
+                ).length === 0 && (
+                  <p className="text-xs text-slate-400 italic">Tidak ada dompet yang cocok dengan pencarian.</p>
+                )}
             </div>
           </div>
           )}
@@ -1229,14 +1323,14 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
       {dompetFormOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-3">
-            <h3 className="text-base font-black text-slate-900">Tambah Dompet</h3>
+            <h3 className="text-base font-black text-slate-900">{editDompetId ? 'Edit Dompet' : 'Tambah Dompet'}</h3>
             <label className="block text-xs font-bold text-slate-600">
               Nama
               <input type="text" value={dompetForm.nama} onChange={(e) => setDompetForm({ ...dompetForm, nama: e.target.value })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs" />
             </label>
             <label className="block text-xs font-bold text-slate-600">
               Jenis
-              <select value={dompetForm.jenis} onChange={(e) => setDompetForm({ ...dompetForm, jenis: e.target.value as 'tunai' | 'rekening' })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+              <select disabled={!!editDompetId} value={dompetForm.jenis} onChange={(e) => setDompetForm({ ...dompetForm, jenis: e.target.value as 'tunai' | 'rekening' })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
                 <option value="rekening">Rekening</option>
                 <option value="tunai">Tunai</option>
               </select>
@@ -1265,14 +1359,14 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
       {posFormOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-3">
-            <h3 className="text-base font-black text-slate-900">Tambah Pos Kas</h3>
+            <h3 className="text-base font-black text-slate-900">{editPosId ? 'Edit Pos Kas' : 'Tambah Pos Kas'}</h3>
             <label className="block text-xs font-bold text-slate-600">
               Nama
               <input type="text" value={posForm.nama} onChange={(e) => setPosForm({ ...posForm, nama: e.target.value })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs" />
             </label>
             <label className="block text-xs font-bold text-slate-600">
               Tipe
-              <select value={posForm.tipe} onChange={(e) => setPosForm({ ...posForm, tipe: e.target.value as 'pemasukan' | 'pengeluaran' })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+              <select disabled={!!editPosId} value={posForm.tipe} onChange={(e) => setPosForm({ ...posForm, tipe: e.target.value as 'pemasukan' | 'pengeluaran' })} className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
                 <option value="pemasukan">Pemasukan</option>
                 <option value="pengeluaran">Pengeluaran</option>
               </select>

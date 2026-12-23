@@ -548,8 +548,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
 
 
   const openCatatTransaksi = () => {
-    setViewCatat('pilih');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setViewCatat((prev) => (prev === 'pilih' ? null : 'pilih'));
   };
 
   const pilihTipeCatat = (tipe: 'pemasukan' | 'pengeluaran') => {
@@ -593,7 +592,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
 
   return (
     <div className="space-y-6">
-      <div className={viewCatat ? 'hidden' : 'flex flex-col sm:flex-row sm:items-center justify-between gap-3'}>
+      <div className={viewCatat === 'form' ? 'hidden' : 'flex flex-col sm:flex-row sm:items-center justify-between gap-3'}>
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Keuangan & LPJ</h1>
           <p className="text-sm text-slate-500">Buku kas pemasukan, pengeluaran, dan laporan pertanggungjawaban.</p>
@@ -609,7 +608,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
 
       {/* Ringkasan kartu: angka utama kas keseluruhan, hanya di tab Ringkasan.
           Di Buku Kas tidak ada card saldo/total, cukup search, filter, dan data. */}
-      {tab === 'ringkasan' && !viewCatat && (
+      {tab === 'ringkasan' && viewCatat !== 'form' && (
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <div className="order-2 sm:order-none bg-white rounded-2xl p-3 sm:p-4 border border-emerald-200 shadow-xs min-w-0">
           <p className="text-[10px] sm:text-[11px] font-bold text-emerald-700 uppercase tracking-wide">Total Pemasukan</p>
@@ -630,52 +629,15 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
       )}
 
       {/* Tab bar desktop; di mobile diganti bottom navbar khusus keuangan */}
-      <div className={viewCatat ? 'hidden' : 'hidden md:flex flex-wrap gap-2'}>
+      <div className={viewCatat === 'form' ? 'hidden' : 'hidden md:flex flex-wrap gap-2'}>
         <TabButton id="ringkasan" label="Ringkasan" />
         <TabButton id="transaksi" label="Buku Kas" />
         <TabButton id="lpj" label="LPJ" />
         <TabButton id="pengaturan" label="Dompet & Pos" />
       </div>
 
-      {viewCatat === 'pilih' ? (
+      {viewCatat === 'form' ? (
         <div className="space-y-4 max-w-xl">
-          <button
-            type="button"
-            onClick={() => setViewCatat(null)}
-            className="min-h-[44px] text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
-          >
-            ← Kembali
-          </button>
-          <div>
-            <h2 className="text-xl font-black text-slate-900 tracking-tight">Catat Transaksi</h2>
-            <p className="text-sm text-slate-500 mt-0.5">Pilih jenis transaksi yang akan dicatat.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => pilihTipeCatat('pemasukan')}
-            className="w-full text-left bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl p-5 shadow-xs transition active:scale-[0.99] cursor-pointer"
-          >
-            <span className="block text-base font-black">Pemasukan</span>
-            <span className="block text-xs text-emerald-100 mt-0.5">Uang masuk ke kas, misalnya donasi atau sponsor.</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => pilihTipeCatat('pengeluaran')}
-            className="w-full text-left bg-rose-600 hover:bg-rose-700 text-white rounded-2xl p-5 shadow-xs transition active:scale-[0.99] cursor-pointer"
-          >
-            <span className="block text-base font-black">Pengeluaran</span>
-            <span className="block text-xs text-rose-100 mt-0.5">Uang keluar dari kas, misalnya konsumsi atau perlengkapan.</span>
-          </button>
-        </div>
-      ) : viewCatat === 'form' ? (
-        <div className="space-y-4 max-w-xl">
-          <button
-            type="button"
-            onClick={() => setViewCatat('pilih')}
-            className="min-h-[44px] text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
-          >
-            ← Kembali ke Pilihan
-          </button>
           <h2 className="text-xl font-black text-slate-900 tracking-tight capitalize">
             Catat {form.tipe}
           </h2>
@@ -737,7 +699,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
               />
             </label>
             <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => setViewCatat('pilih')} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer">
+              <button type="button" onClick={() => setViewCatat(null)} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer">
                 Batal
               </button>
               <button type="button" onClick={submitTransaksi} className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer">
@@ -1418,6 +1380,40 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
       )}
 
 
+      {/* Pop up pilihan dari bawah: Pemasukan / Pengeluaran.
+          Klik button fast action lagi untuk menutup. */}
+      {viewCatat === 'pilih' && (
+        <>
+          <div
+            className="fixed inset-0 z-30 bg-slate-900/50"
+            onClick={() => setViewCatat(null)}
+            aria-hidden="true"
+          />
+          <div className="fixed inset-x-0 bottom-0 z-30 flex justify-center pointer-events-none">
+            <div className="pointer-events-auto w-full max-w-md bg-white rounded-t-3xl shadow-2xl px-4 pt-3 pb-28 sm:pb-6 space-y-3">
+              <div className="mx-auto w-10 h-1.5 rounded-full bg-slate-200" aria-hidden="true" />
+              <h3 className="text-sm font-black text-slate-900 text-center">Catat Transaksi</h3>
+              <button
+                type="button"
+                onClick={() => pilihTipeCatat('pemasukan')}
+                className="w-full text-left bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl p-4 shadow-xs transition active:scale-[0.99] cursor-pointer"
+              >
+                <span className="block text-sm font-black">Pemasukan</span>
+                <span className="block text-xs text-emerald-100 mt-0.5">Uang masuk ke kas, misalnya donasi atau sponsor.</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => pilihTipeCatat('pengeluaran')}
+                className="w-full text-left bg-rose-600 hover:bg-rose-700 text-white rounded-2xl p-4 shadow-xs transition active:scale-[0.99] cursor-pointer"
+              >
+                <span className="block text-sm font-black">Pengeluaran</span>
+                <span className="block text-xs text-rose-100 mt-0.5">Uang keluar dari kas, misalnya konsumsi atau perlengkapan.</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Bottom navbar khusus keuangan (mobile saja) */}
       <div className="md:hidden fixed bottom-3 inset-x-0 z-40 px-3 pointer-events-none flex justify-center">
         <div className="relative pointer-events-auto w-full max-w-md flex items-end">
@@ -1449,7 +1445,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
                 className="group absolute -top-7 left-1/2 -translate-x-1/2 w-[58px] h-[58px] rounded-full active:scale-95 transition-transform z-20 cursor-pointer"
               >
                 <div className="w-[58px] h-[58px] rounded-full flex items-center justify-center text-white shadow-xl transition-all duration-200 border-[3.5px] border-white bg-gradient-to-tr from-emerald-700 to-emerald-500 shadow-emerald-900/30 group-hover:scale-105">
-                  <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                  <svg className={`w-7 h-7 transition-transform duration-200 ${viewCatat === 'pilih' ? 'rotate-45' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
                     <path d="M12 5v14M5 12h14" />
                   </svg>
                 </div>

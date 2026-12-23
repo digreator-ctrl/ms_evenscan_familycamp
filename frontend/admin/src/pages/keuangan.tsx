@@ -108,7 +108,7 @@ export function Keuangan() {
   >(null);
   const [searchPengaturan, setSearchPengaturan] = useState('');
 
-  const [formOpen, setFormOpen] = useState(false);
+  const [viewCatat, setViewCatat] = useState<null | 'pilih' | 'form'>(null);
   const [form, setForm] = useState({
     tipe: 'pemasukan' as 'pemasukan' | 'pengeluaran',
     pos_id: '',
@@ -243,7 +243,7 @@ export function Keuangan() {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setToast({ type: 'success', message: 'Transaksi berhasil disimpan.' });
-        setFormOpen(false);
+        setViewCatat(null);
         setForm({ ...form, nominal: '', keterangan: '' });
         await refresh();
       } else {
@@ -548,11 +548,23 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
 
 
   const openCatatTransaksi = () => {
-    setForm({ ...form, pos_id: posByTipe('pemasukan')[0]?.id || '', dompet_id: dompetAktif[0]?.id || '' });
-    setFormOpen(true);
+    setViewCatat('pilih');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const pilihTipeCatat = (tipe: 'pemasukan' | 'pengeluaran') => {
+    setForm({
+      ...form,
+      tipe,
+      pos_id: posByTipe(tipe)[0]?.id || '',
+      dompet_id: form.dompet_id || dompetAktif[0]?.id || '',
+    });
+    setViewCatat('form');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const pilihTabKeuangan = (id: Tab) => {
+    setViewCatat(null);
     setTab(id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -581,7 +593,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className={viewCatat ? 'hidden' : 'flex flex-col sm:flex-row sm:items-center justify-between gap-3'}>
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Keuangan & LPJ</h1>
           <p className="text-sm text-slate-500">Buku kas pemasukan, pengeluaran, dan laporan pertanggungjawaban.</p>
@@ -597,7 +609,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
 
       {/* Ringkasan kartu: angka utama kas keseluruhan, hanya di tab Ringkasan.
           Di Buku Kas tidak ada card saldo/total, cukup search, filter, dan data. */}
-      {tab === 'ringkasan' && (
+      {tab === 'ringkasan' && !viewCatat && (
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <div className="order-2 sm:order-none bg-white rounded-2xl p-3 sm:p-4 border border-emerald-200 shadow-xs min-w-0">
           <p className="text-[10px] sm:text-[11px] font-bold text-emerald-700 uppercase tracking-wide">Total Pemasukan</p>
@@ -618,14 +630,123 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
       )}
 
       {/* Tab bar desktop; di mobile diganti bottom navbar khusus keuangan */}
-      <div className="hidden md:flex flex-wrap gap-2">
+      <div className={viewCatat ? 'hidden' : 'hidden md:flex flex-wrap gap-2'}>
         <TabButton id="ringkasan" label="Ringkasan" />
         <TabButton id="transaksi" label="Buku Kas" />
         <TabButton id="lpj" label="LPJ" />
         <TabButton id="pengaturan" label="Dompet & Pos" />
       </div>
 
-      {loading ? (
+      {viewCatat === 'pilih' ? (
+        <div className="space-y-4 max-w-xl">
+          <button
+            type="button"
+            onClick={() => setViewCatat(null)}
+            className="min-h-[44px] text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
+          >
+            ← Kembali
+          </button>
+          <div>
+            <h2 className="text-xl font-black text-slate-900 tracking-tight">Catat Transaksi</h2>
+            <p className="text-sm text-slate-500 mt-0.5">Pilih jenis transaksi yang akan dicatat.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => pilihTipeCatat('pemasukan')}
+            className="w-full text-left bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl p-5 shadow-xs transition active:scale-[0.99] cursor-pointer"
+          >
+            <span className="block text-base font-black">Pemasukan</span>
+            <span className="block text-xs text-emerald-100 mt-0.5">Uang masuk ke kas, misalnya donasi atau sponsor.</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => pilihTipeCatat('pengeluaran')}
+            className="w-full text-left bg-rose-600 hover:bg-rose-700 text-white rounded-2xl p-5 shadow-xs transition active:scale-[0.99] cursor-pointer"
+          >
+            <span className="block text-base font-black">Pengeluaran</span>
+            <span className="block text-xs text-rose-100 mt-0.5">Uang keluar dari kas, misalnya konsumsi atau perlengkapan.</span>
+          </button>
+        </div>
+      ) : viewCatat === 'form' ? (
+        <div className="space-y-4 max-w-xl">
+          <button
+            type="button"
+            onClick={() => setViewCatat('pilih')}
+            className="min-h-[44px] text-xs font-bold text-[#06305d] hover:underline cursor-pointer"
+          >
+            ← Kembali ke Pilihan
+          </button>
+          <h2 className="text-xl font-black text-slate-900 tracking-tight capitalize">
+            Catat {form.tipe}
+          </h2>
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
+            <label className="block text-xs font-bold text-slate-600">
+              Pos
+              <select
+                value={form.pos_id}
+                onChange={(e) => setForm({ ...form, pos_id: e.target.value })}
+                className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              >
+                <option value="">-- Pilih Pos --</option>
+                {posByTipe(form.tipe).map((p) => (
+                  <option key={p.id} value={p.id}>{p.nama}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-bold text-slate-600">
+              Dompet
+              <select
+                value={form.dompet_id}
+                onChange={(e) => setForm({ ...form, dompet_id: e.target.value })}
+                className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              >
+                <option value="">-- Pilih Dompet --</option>
+                {dompetAktif.map((d) => (
+                  <option key={d.id} value={d.id}>{d.nama}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-bold text-slate-600">
+              Nominal (Rp)
+              <input
+                type="text"
+                inputMode="numeric"
+                value={form.nominal}
+                onChange={(e) => setForm({ ...form, nominal: e.target.value.replace(/\D/g, '') })}
+                placeholder="0"
+                className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              />
+            </label>
+            <label className="block text-xs font-bold text-slate-600">
+              Tanggal
+              <input
+                type="date"
+                value={form.tanggal}
+                onChange={(e) => setForm({ ...form, tanggal: e.target.value })}
+                className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              />
+            </label>
+            <label className="block text-xs font-bold text-slate-600">
+              Keterangan
+              <textarea
+                rows={2}
+                value={form.keterangan}
+                onChange={(e) => setForm({ ...form, keterangan: e.target.value })}
+                placeholder="Misal: Beli gas & bahan bakar"
+                className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs resize-none"
+              />
+            </label>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setViewCatat('pilih')} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer">
+                Batal
+              </button>
+              <button type="button" onClick={submitTransaksi} className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer">
+                Simpan
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : loading ? (
         <div className="text-center py-16 text-slate-400">
           <div className="inline-block animate-spin rounded-full h-7 w-7 border-3 border-[#06305d] border-t-transparent"></div>
         </div>
@@ -1229,93 +1350,6 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
             </div>
           </div>
           )}
-        </div>
-      )}
-
-      {/* MODAL: Transaksi */}
-      {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-3">
-            <h3 className="text-base font-black text-slate-900">Catat Transaksi</h3>
-            <div className="grid grid-cols-2 gap-2">
-              {(['pemasukan', 'pengeluaran'] as const).map((tipe) => (
-                <button
-                  key={tipe}
-                  type="button"
-                  onClick={() => setForm({ ...form, tipe, pos_id: posByTipe(tipe)[0]?.id || '' })}
-                  className={`py-2 rounded-xl text-xs font-bold capitalize cursor-pointer ${
-                    form.tipe === tipe ? 'bg-[#06305d] text-white' : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {tipe}
-                </button>
-              ))}
-            </div>
-            <label className="block text-xs font-bold text-slate-600">
-              Pos
-              <select
-                value={form.pos_id}
-                onChange={(e) => setForm({ ...form, pos_id: e.target.value })}
-                className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-              >
-                <option value="">-- Pilih Pos --</option>
-                {posByTipe(form.tipe).map((p) => (
-                  <option key={p.id} value={p.id}>{p.nama}</option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-xs font-bold text-slate-600">
-              Dompet
-              <select
-                value={form.dompet_id}
-                onChange={(e) => setForm({ ...form, dompet_id: e.target.value })}
-                className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-              >
-                <option value="">-- Pilih Dompet --</option>
-                {dompetAktif.map((d) => (
-                  <option key={d.id} value={d.id}>{d.nama}</option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-xs font-bold text-slate-600">
-              Nominal (Rp)
-              <input
-                type="text"
-                inputMode="numeric"
-                value={form.nominal}
-                onChange={(e) => setForm({ ...form, nominal: e.target.value.replace(/\D/g, '') })}
-                placeholder="0"
-                className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-              />
-            </label>
-            <label className="block text-xs font-bold text-slate-600">
-              Tanggal
-              <input
-                type="date"
-                value={form.tanggal}
-                onChange={(e) => setForm({ ...form, tanggal: e.target.value })}
-                className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-              />
-            </label>
-            <label className="block text-xs font-bold text-slate-600">
-              Keterangan
-              <textarea
-                rows={2}
-                value={form.keterangan}
-                onChange={(e) => setForm({ ...form, keterangan: e.target.value })}
-                placeholder="Misal: Beli gas & bahan bakar"
-                className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs resize-none"
-              />
-            </label>
-            <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => setFormOpen(false)} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer">
-                Batal
-              </button>
-              <button type="button" onClick={submitTransaksi} className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer">
-                Simpan
-              </button>
-            </div>
-          </div>
         </div>
       )}
 

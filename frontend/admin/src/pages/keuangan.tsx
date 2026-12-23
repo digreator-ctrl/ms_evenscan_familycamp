@@ -643,6 +643,16 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
           </h2>
           <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
             <label className="block text-xs font-bold text-slate-600">
+              Tanggal
+              <input
+                type="date"
+                onClick={(e) => { try { e.currentTarget.showPicker(); } catch { /* browser lama */ } }}
+                value={form.tanggal}
+                onChange={(e) => setForm({ ...form, tanggal: e.target.value })}
+                className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              />
+            </label>
+            <label className="block text-xs font-bold text-slate-600">
               Pos
               <select
                 value={form.pos_id}
@@ -652,19 +662,6 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
                 <option value="">-- Pilih Pos --</option>
                 {posByTipe(form.tipe).map((p) => (
                   <option key={p.id} value={p.id}>{p.nama}</option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-xs font-bold text-slate-600">
-              Dompet
-              <select
-                value={form.dompet_id}
-                onChange={(e) => setForm({ ...form, dompet_id: e.target.value })}
-                className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-              >
-                <option value="">-- Pilih Dompet --</option>
-                {dompetAktif.map((d) => (
-                  <option key={d.id} value={d.id}>{d.nama}</option>
                 ))}
               </select>
             </label>
@@ -680,13 +677,17 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
               />
             </label>
             <label className="block text-xs font-bold text-slate-600">
-              Tanggal
-              <input
-                type="date"
-                value={form.tanggal}
-                onChange={(e) => setForm({ ...form, tanggal: e.target.value })}
+              Dompet
+              <select
+                value={form.dompet_id}
+                onChange={(e) => setForm({ ...form, dompet_id: e.target.value })}
                 className="mt-1 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-              />
+              >
+                <option value="">-- Pilih Dompet --</option>
+                {dompetAktif.map((d) => (
+                  <option key={d.id} value={d.id}>{d.nama}</option>
+                ))}
+              </select>
             </label>
             <label className="block text-xs font-bold text-slate-600">
               Keterangan

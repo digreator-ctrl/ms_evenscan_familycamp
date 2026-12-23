@@ -653,7 +653,7 @@ td{border-bottom:1px solid #e2e8f0;padding:8px}</style></head><body>
               />
             </label>
             <label className="block text-xs font-bold text-slate-600">
-              Pos
+              Pos {form.tipe === 'pemasukan' ? 'Pemasukan' : 'Pengeluaran'}
               <select
                 value={form.pos_id}
                 onChange={(e) => setForm({ ...form, pos_id: e.target.value })}

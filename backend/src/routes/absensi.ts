@@ -892,9 +892,10 @@ absensiRoutes.post('/kavling/tukar', requirePermission('dashboard'), async (c) =
   const { kode_a, kode_b } = body;
   if (!kode_a || !kode_b || kode_a === kode_b) return c.json({ error: 'Pilih kavling tujuan yang berbeda' }, 400);
   await pastikanTabelKavling(db);
-  const a: any = await db.prepare(`SELECT kode, grup_id FROM kavling WHERE kode = ?`).bind(kode_a).first();
-  const b: any = await db.prepare(`SELECT kode, grup_id FROM kavling WHERE kode = ?`).bind(kode_b).first();
+  const a: any = await db.prepare(`SELECT kode, paket, grup_id FROM kavling WHERE kode = ?`).bind(kode_a).first();
+  const b: any = await db.prepare(`SELECT kode, paket, grup_id FROM kavling WHERE kode = ?`).bind(kode_b).first();
   if (!a || !b) return c.json({ error: 'Kavling tidak ditemukan' }, 404);
+  if (a.paket !== b.paket) return c.json({ error: 'Kavling hanya bisa pindah sesama paket: ' + a.paket + ' tetap di kavling ' + a.paket }, 400);
   const user = c.get('user');
   const oleh = user?.nama || user?.username || 'Panitia';
   await db.batch([

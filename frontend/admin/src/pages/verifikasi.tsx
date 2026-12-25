@@ -2862,7 +2862,7 @@ function DetailGrupView(props: {
             />
             <div className="mt-2 max-h-56 overflow-y-auto space-y-1">
               {semuaKavling
-                .filter((k) => k.kode !== pindahKavling)
+                .filter((k) => k.kode !== pindahKavling && k.paket === semuaKavling.find((x) => x.kode === pindahKavling)?.paket)
                 .filter((k) => {
                   const kata = cariKavling.trim().toLowerCase();
                   if (!kata) return true;
@@ -2889,8 +2889,8 @@ function DetailGrupView(props: {
                     </span>
                   </button>
                 ))}
-              {semuaKavling.filter((k) => k.kode !== pindahKavling).length === 0 && (
-                <p className="text-xs text-slate-400 italic text-center py-3">Belum ada kavling lain.</p>
+              {semuaKavling.filter((k) => k.kode !== pindahKavling && k.paket === semuaKavling.find((x) => x.kode === pindahKavling)?.paket).length === 0 && (
+                <p className="text-xs text-slate-400 italic text-center py-3">Belum ada kavling lain sesama paket.</p>
               )}
             </div>
             <div className="mt-4 flex gap-2">

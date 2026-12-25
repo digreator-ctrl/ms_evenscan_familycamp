@@ -208,12 +208,20 @@ interface Grup {
   riwayat_perubahan?: RiwayatPerubahanRow[];
   bukti_transfer?: BuktiTransferItem[];
   sewa_saat_ini?: SewaSaatIni[];
+  kavling?: string[];
+  non_kavling?: boolean;
 }
 
 interface DompetOpt {
   id: string;
   nama: string;
   jenis: string;
+}
+
+function labelKavling(g: Grup): { teks: string; cls: string } {
+  if (g.non_kavling) return { teks: 'Non-Kavling (Tenda Sendiri)', cls: 'bg-amber-50 text-amber-700 border border-amber-200' };
+  if (g.kavling && g.kavling.length > 0) return { teks: 'Kavling ' + g.kavling.join(', '), cls: 'bg-emerald-600 text-white' };
+  return { teks: 'Kavling menyusul', cls: 'bg-slate-100 text-slate-500' };
 }
 
 const formatRupiah = (n: number): string => {
@@ -1933,6 +1941,9 @@ export function Verifikasi() {
                       <p className="text-xs text-slate-500 truncate">
                         {g.tipe === 'keluarga' ? 'Keluarga' : 'Non-Keluarga'} • {g.jumlah_anggota} anggota
                       </p>
+                      <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${labelKavling(g).cls}`}>
+                        {labelKavling(g).teks}
+                      </span>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
                       <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${statusBadge(g.status)}`}>
@@ -1955,6 +1966,7 @@ export function Verifikasi() {
                     <th className="px-5 py-3.5">PIC</th>
                     <th className="px-5 py-3.5">Tipe</th>
                     <th className="px-5 py-3.5">Anggota</th>
+                    <th className="px-5 py-3.5">Kavling</th>
                     <th className="px-5 py-3.5">Grand Total</th>
                     <th className="px-5 py-3.5">Status</th>
                   </tr>
@@ -1974,6 +1986,11 @@ export function Verifikasi() {
                         {g.tipe === 'keluarga' ? 'Keluarga' : 'Non-Keluarga'}
                       </td>
                       <td className="px-5 py-3.5 text-slate-600">{g.jumlah_anggota} orang</td>
+                      <td className="px-5 py-3.5">
+                        <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${labelKavling(g).cls}`}>
+                          {labelKavling(g).teks}
+                        </span>
+                      </td>
                       <td className="px-5 py-3.5 font-bold text-slate-800">{formatRupiah(g.grand_total)}</td>
                       <td className="px-5 py-3.5">
                         <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusBadge(g.status)}`}>

@@ -493,9 +493,38 @@ adminRoutes.get('/grup', requirePermission('peserta'), async (c) => {
         anggotaByGrup.get(grup_id)!.push(anggota);
       }
     }
+    // Kavling tenda per grup (satu query)
+    const kavlingByGrup = new Map<string, string[]>();
+    const grupPaket = new Set<string>();
+    try {
+      await db.prepare(`CREATE TABLE IF NOT EXISTS kavling (
+        kode TEXT PRIMARY KEY, paket TEXT NOT NULL, nomor INTEGER NOT NULL,
+        grup_id TEXT, updated_by TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`).run();
+      const kavRes = await db.prepare(`SELECT kode, grup_id FROM kavling WHERE grup_id IS NOT NULL ORDER BY kode`).all<any>();
+      for (const r of kavRes.results || []) {
+        if (!kavlingByGrup.has(r.grup_id)) kavlingByGrup.set(r.grup_id, []);
+        kavlingByGrup.get(r.grup_id)!.push(r.kode);
+      }
+      const paketRes = await db.prepare(
+        `SELECT grup_id FROM (
+           SELECT pa.grup_id AS grup_id, pa.qty AS qty FROM pendaftaran_addons pa
+           JOIN addon_items ai ON ai.id = pa.addon_id WHERE ai.kategori = 'paket'
+           UNION ALL
+           SELECT o.grup_id AS grup_id, oi.qty AS qty FROM addon_order_items oi
+           JOIN addon_orders o ON o.id = oi.order_id
+           JOIN addon_items ai2 ON ai2.id = oi.addon_id
+           WHERE o.status != 'ditolak' AND ai2.kategori = 'paket'
+         ) GROUP BY grup_id HAVING SUM(qty) > 0`
+      ).all<any>();
+      for (const r of paketRes.results || []) grupPaket.add(r.grup_id);
+    } catch {}
+
     const enriched = groups.map((g: any) => ({
       ...g,
       anggota: anggotaByGrup.get(g.id) || [],
+      kavling: kavlingByGrup.get(g.id) || [],
+      non_kavling: !grupPaket.has(g.id),
     }));
 
     c.header('x-total-count', String(enriched.length));

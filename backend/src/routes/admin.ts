@@ -480,18 +480,23 @@ adminRoutes.get('/grup', requirePermission('peserta'), async (c) => {
     const result = params.length > 0 ? await stmt.bind(...params).all<any>() : await stmt.all<any>();
     const groups = result.results || [];
 
-    // Sertakan preview anggota ringkas
-    const enriched = [];
-    for (const g of groups) {
+    // Sertakan preview anggota ringkas: satu query untuk semua grup,
+    // lalu dipilah per grup (hindari query berurutan per grup yang bikin delay)
+    const anggotaByGrup = new Map<string, any[]>();
+    if (groups.length > 0) {
       const anggotaRes = await db
-        .prepare(`SELECT id, nama, peran, jenis_kelamin, usia, ukuran_kaos, catatan_medis, is_gratis, qr_token, status_hadir FROM anggota WHERE grup_id = ? ORDER BY created_at ASC`)
-        .bind(g.id)
-        .all();
-      enriched.push({
-        ...g,
-        anggota: anggotaRes.results || [],
-      });
+        .prepare(`SELECT id, grup_id, nama, peran, jenis_kelamin, usia, ukuran_kaos, catatan_medis, is_gratis, qr_token, status_hadir FROM anggota ORDER BY created_at ASC`)
+        .all<any>();
+      for (const a of anggotaRes.results || []) {
+        const { grup_id, ...anggota } = a;
+        if (!anggotaByGrup.has(grup_id)) anggotaByGrup.set(grup_id, []);
+        anggotaByGrup.get(grup_id)!.push(anggota);
+      }
     }
+    const enriched = groups.map((g: any) => ({
+      ...g,
+      anggota: anggotaByGrup.get(g.id) || [],
+    }));
 
     c.header('x-total-count', String(enriched.length));
     return c.json({

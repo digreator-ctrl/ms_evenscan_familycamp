@@ -17,6 +17,8 @@ interface GrupSewa {
   jumlah_anggota: number;
   paket: ItemSewa[];
   satuan: ItemSewa[];
+  kavling: string[];
+  non_kavling: boolean;
 }
 
 const LABEL_STATUS: Record<string, { label: string; kelas: string }> = {
@@ -47,6 +49,12 @@ function BadgeStatus({ status }: { status: string }) {
       {meta.label}
     </span>
   );
+}
+
+function teksKavling(g: GrupSewa): string {
+  if (g.non_kavling) return 'Non-Kavling (Tenda Sendiri)';
+  if (g.kavling.length === 0) return 'Kavling menyusul (belum lunas)';
+  return g.kavling.join(', ');
 }
 
 function teksPaket(g: GrupSewa): string {
@@ -95,8 +103,7 @@ export function SewaDetail() {
   const [menuExport, setMenuExport] = useState(false);
   const [menuFilter, setMenuFilter] = useState(false);
 
-  useEffect(() => {
-    const fetchData = async () => {
+  const fetchData = async () => {
       setLoading(true);
       try {
         const token = localStorage.getItem('token');
@@ -114,7 +121,10 @@ export function SewaDetail() {
         setLoading(false);
       }
     };
+
+  useEffect(() => {
     fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const namaPaket = useMemo(() => {
@@ -167,6 +177,7 @@ export function SewaDetail() {
       'Jumlah Anggota',
       'Keterangan Pembayaran',
       'Paket',
+      'Kavling',
       'Detail Perlengkapan',
     ];
     const baris = dataTampil.map((g) =>
@@ -177,6 +188,7 @@ export function SewaDetail() {
         g.jumlah_anggota,
         labelStatus(g.status),
         teksPaket(g),
+        teksKavling(g),
         teksDetailPerlengkapan(g),
       ]
         .map(escapeCsv)
@@ -208,6 +220,7 @@ export function SewaDetail() {
           <td style="text-align:center">${g.jumlah_anggota}</td>
           <td>${escapeHtml(labelStatus(g.status))}</td>
           <td>${escapeHtml(teksPaket(g))}</td>
+          <td>${escapeHtml(teksKavling(g))}</td>
           <td>${escapeHtml(teksDetailPerlengkapan(g))}</td>
         </tr>`
       )
@@ -229,7 +242,7 @@ export function SewaDetail() {
 <table>
   <thead><tr>
     <th>No</th><th>Nomor Grup</th><th>Penanggung Jawab</th><th>Kategori</th>
-    <th>Anggota</th><th>Keterangan Pembayaran</th><th>Paket</th><th>Detail Perlengkapan</th>
+    <th>Anggota</th><th>Keterangan Pembayaran</th><th>Paket</th><th>Kavling</th><th>Detail Perlengkapan</th>
   </tr></thead>
   <tbody>${baris}</tbody>
 </table>
@@ -433,6 +446,21 @@ export function SewaDetail() {
                       Tidak Menyewa
                     </span>
                   )}
+                  {g.non_kavling ? (
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700 whitespace-nowrap">
+                      Non-Kavling (Tenda Sendiri)
+                    </span>
+                  ) : g.kavling.length > 0 ? (
+                    <span className="flex flex-wrap justify-end gap-1">
+                      {g.kavling.map((kode) => (
+                        <span key={kode} className="rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-black text-white whitespace-nowrap">{kode}</span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-500 whitespace-nowrap">
+                      Kavling menyusul
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -451,6 +479,7 @@ export function SewaDetail() {
                 <th className="px-4 py-3 text-center font-bold">Jumlah Anggota</th>
                 <th className="px-4 py-3 font-bold">Keterangan Pembayaran</th>
                 <th className="px-4 py-3 font-bold">Nama Paket</th>
+                <th className="px-4 py-3 font-bold">Kavling</th>
                 <th className="px-4 py-3 font-bold">Detail Perlengkapan</th>
               </tr>
             </thead>
@@ -488,6 +517,21 @@ export function SewaDetail() {
                       </span>
                     )}
                   </td>
+                  <td className="px-4 py-3">
+                    {g.non_kavling ? (
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold whitespace-nowrap text-amber-700">
+                        Non-Kavling (Tenda Sendiri)
+                      </span>
+                    ) : g.kavling.length > 0 ? (
+                      <span className="flex flex-wrap gap-1">
+                        {g.kavling.map((kode) => (
+                          <span key={kode} className="rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-black whitespace-nowrap text-white">{kode}</span>
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold text-slate-400">Menyusul (belum lunas)</span>
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-xs text-slate-500">
                     {teksDetailPerlengkapan(g)}
                   </td>
@@ -498,6 +542,7 @@ export function SewaDetail() {
         </div>
         </>
       )}
+
     </div>
   );
 }

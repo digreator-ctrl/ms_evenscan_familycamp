@@ -2048,6 +2048,51 @@ function DetailGrupView(props: {
     renderModals,
   } = props;
 
+  const [kavlingGrup, setKavlingGrup] = useState<string[]>([]);
+  const [semuaKavling, setSemuaKavling] = useState<{ kode: string; paket: string; grup_id: string | null; nomor_grup: string | null; pic_nama: string | null }[]>([]);
+  const [pindahKavling, setPindahKavling] = useState<string | null>(null);
+  const [kavlingTujuan, setKavlingTujuan] = useState<string>('');
+  const [cariKavling, setCariKavling] = useState<string>('');
+
+  const muatKavling = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/absensi/kavling/grup/${detailId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      setKavlingGrup(json.kavling || []);
+      setSemuaKavling(json.semua || []);
+    } catch (err) {
+      console.error('Gagal memuat kavling:', err);
+    }
+  };
+
+  useEffect(() => {
+    muatKavling();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailId]);
+
+  const simpanPindahKavling = async () => {
+    if (!pindahKavling || !kavlingTujuan) return;
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/absensi/kavling/tukar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kode_a: pindahKavling, kode_b: kavlingTujuan }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setPindahKavling(null);
+      setKavlingTujuan('');
+      await muatKavling();
+    } catch (err) {
+      console.error('Gagal memindah kavling:', err);
+      alert('Gagal memindah kavling. Pastikan sesi login masih valid.');
+    }
+  };
+
   const [riwayatTerbuka, setRiwayatTerbuka] = useState<string | null>(null);
   const [menuRiwayat, setMenuRiwayat] = useState<string | null>(null);
 
@@ -2472,6 +2517,33 @@ function DetailGrupView(props: {
               </p>
             )}
 
+            {/* Kavling tenda: hanya panitia yang bisa memindah, dari halaman detail ini */}
+            <div className="border-t border-slate-100 pt-3">
+              <p className="text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2">Kavling Tenda</p>
+              {kavlingGrup.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {kavlingGrup.map((kode) => (
+                    <span key={kode} className="inline-flex items-center gap-2 rounded-full bg-emerald-600 pl-3 pr-1 py-1 text-[11px] font-black text-white">
+                      {kode}
+                      <button
+                        type="button"
+                        onClick={() => { setPindahKavling(kode); setKavlingTujuan(''); setCariKavling(''); }}
+                        className="rounded-full bg-white/20 hover:bg-white/30 px-2 py-0.5 text-[10px] font-bold cursor-pointer"
+                      >
+                        Pindah
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : sewaSaatIni.length > 0 ? (
+                <p className="text-xs text-slate-400 italic">Kavling menyusul setelah lunas.</p>
+              ) : (
+                <span className="inline-block rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700">
+                  Non-Kavling (Tenda Sendiri)
+                </span>
+              )}
+            </div>
+
           </div>
 
           {/* Riwayat perubahan via link 12 jam */}
@@ -2775,6 +2847,63 @@ function DetailGrupView(props: {
               </p>
             )}
           </div>
+
+      {pindahKavling && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={() => setPindahKavling(null)}>
+          <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-black text-slate-900">Pindah Kavling {pindahKavling}</h3>
+            <p className="mt-1 text-xs text-slate-500">Hanya panitia yang bisa memindah kavling. Pilih kavling tujuan, pemiliknya akan bertukar tempat.</p>
+            <input
+              type="text"
+              value={cariKavling}
+              onChange={(e) => setCariKavling(e.target.value)}
+              placeholder="Cari nomor kavling, kode grup, atau nama..."
+              className="mt-3 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:border-[#06305d]"
+            />
+            <div className="mt-2 max-h-56 overflow-y-auto space-y-1">
+              {semuaKavling
+                .filter((k) => k.kode !== pindahKavling)
+                .filter((k) => {
+                  const kata = cariKavling.trim().toLowerCase();
+                  if (!kata) return true;
+                  return (
+                    k.kode.toLowerCase().includes(kata) ||
+                    (k.nomor_grup || '').toLowerCase().includes(kata) ||
+                    (k.pic_nama || '').toLowerCase().includes(kata)
+                  );
+                })
+                .map((k) => (
+                  <button
+                    key={k.kode}
+                    type="button"
+                    onClick={() => setKavlingTujuan(k.kode)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer text-left ${
+                      kavlingTujuan === k.kode
+                        ? 'border-[#06305d] bg-[#06305d] text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="font-black">{k.kode}</span>
+                    <span className="truncate text-[11px] opacity-80">
+                      {k.grup_id ? `${k.nomor_grup || ''} - ${k.pic_nama || ''}` : 'Kosong'}
+                    </span>
+                  </button>
+                ))}
+              {semuaKavling.filter((k) => k.kode !== pindahKavling).length === 0 && (
+                <p className="text-xs text-slate-400 italic text-center py-3">Belum ada kavling lain.</p>
+              )}
+            </div>
+            <div className="mt-4 flex gap-2">
+              <button type="button" onClick={() => setPindahKavling(null)} className="flex-1 rounded-xl bg-slate-100 py-2.5 text-xs font-bold text-slate-700 cursor-pointer">
+                Batal
+              </button>
+              <button type="button" onClick={simpanPindahKavling} disabled={!kavlingTujuan} className="flex-1 rounded-xl bg-[#06305d] py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50">
+                Pindah
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {renderModals()}
     </div>

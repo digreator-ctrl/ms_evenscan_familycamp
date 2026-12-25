@@ -727,6 +727,185 @@ absensiRoutes.get('/riwayat-kesehatan', requirePermission('dashboard', 'peserta'
   }
 });
 
+
+// ===== Kavling tenda =====
+// Kavling lahir dari pesanan paket yang lunas: Paket A x10 -> A-01..A-10.
+// Nomor stabil (tidak digeser), hanya panitia (admin) yang bisa mengubah.
+// Grup tanpa paket = non-kavling (tenda sendiri, area khusus tanpa nomor).
+async function pastikanTabelKavling(db: D1Database) {
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS kavling (
+      kode TEXT PRIMARY KEY,
+      paket TEXT NOT NULL,
+      nomor INTEGER NOT NULL,
+      grup_id TEXT,
+      updated_by TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS kavling_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kode TEXT NOT NULL,
+      grup_dari TEXT,
+      grup_ke TEXT,
+      diubah_oleh TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`),
+  ]);
+}
+
+function hurufPaket(nama: string): string {
+  const m = nama.trim().match(/([A-Za-z])\s*$/);
+  return (m ? m[1] : nama.trim().charAt(0)).toUpperCase();
+}
+
+async function sinkronKavling(
+  db: D1Database,
+  data: { id: string; status: string; paket: { nama: string; qty: number }[] }[]
+): Promise<Map<string, string[]>> {
+  await pastikanTabelKavling(db);
+  const rows = (await db.prepare(`SELECT kode, paket, nomor, grup_id FROM kavling ORDER BY paket, nomor`).all<any>()).results || [];
+
+  // Kebutuhan kavling per grup per paket (hanya grup lunas)
+  const butuh = new Map<string, number>(); // grupId|paket -> qty
+  for (const g of data) {
+    if (g.status !== 'lunas') continue;
+    for (const p of g.paket) butuh.set(g.id + '|' + p.nama, (butuh.get(g.id + '|' + p.nama) || 0) + p.qty);
+  }
+
+  const terpakai = new Map<string, number>();
+  const bebas: any[] = [];
+  const stmts: any[] = [];
+  for (const r of rows) {
+    const key = r.grup_id ? r.grup_id + '|' + r.paket : '';
+    if (r.grup_id && (terpakai.get(key) || 0) < (butuh.get(key) || 0)) {
+      terpakai.set(key, (terpakai.get(key) || 0) + 1);
+    } else {
+      if (r.grup_id) stmts.push(db.prepare(`UPDATE kavling SET grup_id = NULL, updated_by = 'sistem', updated_at = CURRENT_TIMESTAMP WHERE kode = ?`).bind(r.kode));
+      bebas.push({ ...r, grup_id: null });
+    }
+  }
+
+  const hasil = new Map<string, string[]>();
+  const catat = (grupId: string, kode: string) => {
+    if (!hasil.has(grupId)) hasil.set(grupId, []);
+    hasil.get(grupId)!.push(kode);
+  };
+  for (const r of rows) {
+    const key = r.grup_id ? r.grup_id + '|' + r.paket : '';
+    if (r.grup_id && (butuh.get(key) || 0) > 0) {
+      // hanya yang masih dipertahankan di atas
+    }
+  }
+  // kumpulkan yang dipertahankan
+  const hitung = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.grup_id) continue;
+    const key = r.grup_id + '|' + r.paket;
+    if ((hitung.get(key) || 0) < (butuh.get(key) || 0)) {
+      hitung.set(key, (hitung.get(key) || 0) + 1);
+      catat(r.grup_id, r.kode);
+    }
+  }
+
+  const nomorTerbesar = new Map<string, number>();
+  for (const r of rows) nomorTerbesar.set(r.paket, Math.max(nomorTerbesar.get(r.paket) || 0, r.nomor));
+
+  for (const [key, qty] of butuh) {
+    const pisah = key.indexOf('|');
+    const grupId = key.slice(0, pisah);
+    const paket = key.slice(pisah + 1);
+    let kurang = qty - (hitung.get(key) || 0);
+    while (kurang > 0) {
+      const idx = bebas.findIndex((r) => r.paket === paket);
+      if (idx >= 0) {
+        const r = bebas.splice(idx, 1)[0];
+        stmts.push(db.prepare(`UPDATE kavling SET grup_id = ?, updated_by = 'sistem', updated_at = CURRENT_TIMESTAMP WHERE kode = ?`).bind(grupId, r.kode));
+        catat(grupId, r.kode);
+      } else {
+        const nomor = (nomorTerbesar.get(paket) || 0) + 1;
+        nomorTerbesar.set(paket, nomor);
+        const kode = hurufPaket(paket) + '-' + String(nomor).padStart(2, '0');
+        stmts.push(db.prepare(`INSERT INTO kavling (kode, paket, nomor, grup_id, updated_by) VALUES (?, ?, ?, ?, 'sistem')`).bind(kode, paket, nomor, grupId));
+        catat(grupId, kode);
+      }
+      kurang--;
+    }
+  }
+
+  if (stmts.length > 0) await db.batch(stmts);
+  for (const list of hasil.values()) list.sort();
+  return hasil;
+}
+
+/**
+ * PATCH /api/absensi/kavling/:kode
+ * Hanya panitia: pindahkan kavling ke grup lain atau kosongkan (grup_id null).
+ */
+absensiRoutes.patch('/kavling/:kode', requirePermission('dashboard'), async (c) => {
+  const db = c.env.DB;
+  const kode = c.req.param('kode');
+  const body = await c.req.json().catch(() => ({}));
+  const grupBaru = body.grup_id || null;
+  await pastikanTabelKavling(db);
+  const lama: any = await db.prepare(`SELECT kode, grup_id FROM kavling WHERE kode = ?`).bind(kode).first();
+  if (!lama) return c.json({ error: 'Kavling tidak ditemukan' }, 404);
+  if (grupBaru) {
+    const grup: any = await db.prepare(`SELECT id FROM pendaftaran_grup WHERE id = ?`).bind(grupBaru).first();
+    if (!grup) return c.json({ error: 'Grup tidak ditemukan' }, 404);
+  }
+  const user = c.get('user');
+  const oleh = user?.nama || user?.username || 'Panitia';
+  await db.batch([
+    db.prepare(`UPDATE kavling SET grup_id = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE kode = ?`).bind(grupBaru, oleh, kode),
+    db.prepare(`INSERT INTO kavling_log (kode, grup_dari, grup_ke, diubah_oleh) VALUES (?, ?, ?, ?)`).bind(kode, lama.grup_id, grupBaru, oleh),
+  ]);
+  return c.json({ ok: true, kode, grup_id: grupBaru });
+});
+
+
+/**
+ * GET /api/absensi/kavling/grup/:grupId
+ * Kavling milik satu grup + daftar semua kavling (untuk pilihan pindah di halaman detail).
+ */
+absensiRoutes.get('/kavling/grup/:grupId', requirePermission('dashboard'), async (c) => {
+  const db = c.env.DB;
+  const grupId = c.req.param('grupId');
+  await pastikanTabelKavling(db);
+  const rows = (await db.prepare(
+    `SELECT k.kode, k.paket, k.grup_id, g.nomor_grup, g.pic_nama
+     FROM kavling k LEFT JOIN pendaftaran_grup g ON g.id = k.grup_id
+     ORDER BY k.paket, k.nomor`
+  ).all<any>()).results || [];
+  return c.json({
+    kavling: rows.filter((r: any) => r.grup_id === grupId).map((r: any) => r.kode),
+    semua: rows,
+  });
+});
+
+/**
+ * POST /api/absensi/kavling/tukar
+ * Hanya panitia: tukar pemilik dua kavling (dipakai dari halaman detail grup).
+ */
+absensiRoutes.post('/kavling/tukar', requirePermission('dashboard'), async (c) => {
+  const db = c.env.DB;
+  const body = await c.req.json().catch(() => ({}));
+  const { kode_a, kode_b } = body;
+  if (!kode_a || !kode_b || kode_a === kode_b) return c.json({ error: 'Pilih kavling tujuan yang berbeda' }, 400);
+  await pastikanTabelKavling(db);
+  const a: any = await db.prepare(`SELECT kode, grup_id FROM kavling WHERE kode = ?`).bind(kode_a).first();
+  const b: any = await db.prepare(`SELECT kode, grup_id FROM kavling WHERE kode = ?`).bind(kode_b).first();
+  if (!a || !b) return c.json({ error: 'Kavling tidak ditemukan' }, 404);
+  const user = c.get('user');
+  const oleh = user?.nama || user?.username || 'Panitia';
+  await db.batch([
+    db.prepare(`UPDATE kavling SET grup_id = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE kode = ?`).bind(b.grup_id, oleh, kode_a),
+    db.prepare(`UPDATE kavling SET grup_id = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE kode = ?`).bind(a.grup_id, oleh, kode_b),
+    db.prepare(`INSERT INTO kavling_log (kode, grup_dari, grup_ke, diubah_oleh) VALUES (?, ?, ?, ?)`).bind(kode_a, a.grup_id, b.grup_id, oleh),
+    db.prepare(`INSERT INTO kavling_log (kode, grup_dari, grup_ke, diubah_oleh) VALUES (?, ?, ?, ?)`).bind(kode_b, b.grup_id, a.grup_id, oleh),
+  ]);
+  return c.json({ ok: true });
+});
+
 /**
  * GET /api/absensi/sewa-detail
  * Detail sewa per grup untuk halaman Detail Sewa pada dashboard admin:
@@ -812,7 +991,13 @@ absensiRoutes.get('/sewa-detail', requirePermission('dashboard'), async (c) => {
       };
     });
 
-    return c.json({ data, total: data.length });
+    const kavlingByGrup = await sinkronKavling(db, data);
+    const dataKavling = data.map((g) => ({
+      ...g,
+      kavling: kavlingByGrup.get(g.id) || [],
+      non_kavling: g.paket.length === 0,
+    }));
+    return c.json({ data: dataKavling, total: dataKavling.length });
   } catch (err: any) {
     console.error('Error detail sewa:', err);
     return c.json({ error: 'Gagal mengambil detail sewa: ' + err.message }, 500);

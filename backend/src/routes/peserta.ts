@@ -2155,7 +2155,7 @@ pesertaRoutes.get('/status-grup', async (c) => {
     for (const g of groups) {
       const anggota = await db
         .prepare(
-          `SELECT id, nomor_peserta, nama, peran, jenis_kelamin, usia, is_gratis, makan_dicover,
+          `SELECT id, nomor_peserta, nama, peran, jenis_kelamin, usia, catatan_medis, is_gratis, makan_dicover,
                   qr_token, status_hadir, attended_at, provinsi, kota
            FROM anggota WHERE grup_id = ? ORDER BY nomor_peserta ASC`
         )
@@ -2186,9 +2186,35 @@ pesertaRoutes.get('/status-grup', async (c) => {
         scan_sesi: scanByAnggota[a.id] || {},
       }));
 
+      // Kavling tenda grup ini (untuk ID Card)
+      let kavling: string[] = [];
+      let nonKavling = false;
+      try {
+        await db.prepare(`CREATE TABLE IF NOT EXISTS kavling (
+          kode TEXT PRIMARY KEY, paket TEXT NOT NULL, nomor INTEGER NOT NULL,
+          grup_id TEXT, updated_by TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`).run();
+        const kavRes = await db.prepare(`SELECT kode FROM kavling WHERE grup_id = ? ORDER BY kode`).bind(g.id).all<any>();
+        kavling = (kavRes.results || []).map((r: any) => r.kode);
+        const paketRes: any = await db.prepare(
+          `SELECT
+             (SELECT COALESCE(SUM(pa.qty),0) FROM pendaftaran_addons pa JOIN addon_items ai ON ai.id = pa.addon_id
+              WHERE pa.grup_id = ? AND ai.kategori = 'paket')
+             +
+             (SELECT COALESCE(SUM(oi.qty),0) FROM addon_order_items oi
+              JOIN addon_orders o ON o.id = oi.order_id
+              JOIN addon_items ai2 ON ai2.id = oi.addon_id
+              WHERE o.grup_id = ? AND o.status != 'ditolak' AND ai2.kategori = 'paket')
+             AS total`
+        ).bind(g.id, g.id).first();
+        nonKavling = !(paketRes?.total > 0);
+      } catch {}
+
       enrichedGroups.push({
         ...g,
         anggota: enrichedAnggota,
+        kavling,
+        non_kavling: nonKavling,
       });
     }
 

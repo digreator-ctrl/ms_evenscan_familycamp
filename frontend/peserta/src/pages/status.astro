@@ -417,6 +417,7 @@ import Layout from "../layouts/Layout.astro";
       function generateAndDownloadIdCard(
         anggota: any,
         kodeAkses: string,
+        kavlingLabel: string,
         qrUrl: string,
         btn: HTMLElement
       ) {
@@ -438,18 +439,18 @@ import Layout from "../layouts/Layout.astro";
           try {
             const canvas = document.createElement("canvas");
             canvas.width = 600;
-            canvas.height = 920;
+            canvas.height = 1060;
             const ctx = canvas.getContext("2d");
             if (!ctx) throw new Error("Canvas context tidak tersedia");
 
             // 1. Background card putih
             ctx.fillStyle = "#ffffff";
-            ctx.fillRect(0, 0, 600, 920);
+            ctx.fillRect(0, 0, 600, 1060);
 
             // Card outer border
             ctx.strokeStyle = "#e2e8f0";
             ctx.lineWidth = 4;
-            ctx.strokeRect(2, 2, 596, 916);
+            ctx.strokeRect(2, 2, 596, 1056);
 
             // 2. Banner Header Navy
             ctx.fillStyle = "#06305d";
@@ -486,19 +487,26 @@ import Layout from "../layouts/Layout.astro";
             // Gambar QR
             ctx.drawImage(img, 175, 190, 250, 250);
 
-            // 4. Nomor Peserta Pill
+            // 4. Nomor Peserta + Kavling Pill
             ctx.fillStyle = "#f0f9ff";
-            drawRoundRect(ctx, 190, 485, 220, 36, 10);
+            drawRoundRect(ctx, 95, 485, 195, 36, 18);
             ctx.fill();
             ctx.strokeStyle = "#bae6fd";
             ctx.lineWidth = 1.5;
-            drawRoundRect(ctx, 190, 485, 220, 36, 10);
+            drawRoundRect(ctx, 95, 485, 195, 36, 18);
             ctx.stroke();
 
             ctx.fillStyle = "#0284c7";
-            ctx.font = "900 18px monospace, system-ui";
+            ctx.font = "900 17px monospace, system-ui";
             ctx.textAlign = "center";
-            ctx.fillText(anggota.nomor_peserta || "-", 300, 509);
+            ctx.fillText(anggota.nomor_peserta || "-", 192, 509);
+
+            ctx.fillStyle = "#059669";
+            drawRoundRect(ctx, 310, 485, 195, 36, 18);
+            ctx.fill();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "900 15px system-ui, -apple-system, sans-serif";
+            ctx.fillText(kavlingLabel || "KAVLING MENYUSUL", 407, 509);
 
             // 5. Nama Peserta
             ctx.fillStyle = "#0f172a";
@@ -524,37 +532,70 @@ import Layout from "../layouts/Layout.astro";
             ctx.font = "500 14px system-ui, -apple-system, sans-serif";
             ctx.fillText(details, 300, 592);
 
-            // 7. Box Kode Akses (Highlighted Amber untuk Input Manual Panitia)
+            // 7. Box Riwayat Kesehatan per orang
+            ctx.fillStyle = "#fff1f2";
+            drawRoundRect(ctx, 50, 622, 500, 88, 18);
+            ctx.fill();
+            ctx.strokeStyle = "#fda4af";
+            ctx.lineWidth = 2;
+            drawRoundRect(ctx, 50, 622, 500, 88, 18);
+            ctx.stroke();
+
+            ctx.fillStyle = "#be123c";
+            ctx.font = "bold 13px system-ui, -apple-system, sans-serif";
+            ctx.fillText("RIWAYAT KESEHATAN", 300, 650);
+
+            ctx.fillStyle = "#881337";
+            ctx.font = "500 14px system-ui, -apple-system, sans-serif";
+            const riwayat =
+              (anggota.catatan_medis || "").trim() ||
+              "Tidak ada riwayat kesehatan yang dicatat";
+            const kata = riwayat.split(/\s+/);
+            const baris: string[] = [];
+            let cur = "";
+            for (const k of kata) {
+              const coba = cur ? cur + " " + k : k;
+              if (ctx.measureText(coba).width > 450 && cur) {
+                baris.push(cur);
+                cur = k;
+              } else cur = coba;
+            }
+            if (cur) baris.push(cur);
+            baris.slice(0, 2).forEach((b, i) => {
+              ctx.fillText(b, 300, 678 + i * 20);
+            });
+
+            // 8. Box Kode Akses (Highlighted Amber untuk Input Manual Panitia)
             ctx.fillStyle = "#fef3c7";
-            drawRoundRect(ctx, 50, 630, 500, 130, 18);
+            drawRoundRect(ctx, 50, 730, 500, 130, 18);
             ctx.fill();
             ctx.strokeStyle = "#f59e0b";
             ctx.lineWidth = 2.5;
-            drawRoundRect(ctx, 50, 630, 500, 130, 18);
+            drawRoundRect(ctx, 50, 730, 500, 130, 18);
             ctx.stroke();
 
             ctx.fillStyle = "#92400e";
             ctx.font = "bold 13px system-ui, -apple-system, sans-serif";
-            ctx.fillText("KODE AKSES MANUAL (PANITIA):", 300, 662);
+            ctx.fillText("KODE AKSES MANUAL (PANITIA):", 300, 762);
 
             ctx.fillStyle = "#78350f";
             ctx.font = "900 32px monospace, system-ui";
-            ctx.fillText(kodeAkses || "-", 300, 706);
+            ctx.fillText(kodeAkses || "-", 300, 806);
 
             ctx.fillStyle = "#b45309";
             ctx.font = "500 12px system-ui, -apple-system, sans-serif";
             ctx.fillText(
               "Sebutkan kode ini ke panitia jika QR scanner terkendala di lokasi",
               300,
-              738
+              838
             );
 
             // 8. Footer Card
             ctx.strokeStyle = "#e2e8f0";
             ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(60, 790);
-            ctx.lineTo(540, 790);
+            ctx.moveTo(60, 895);
+            ctx.lineTo(540, 895);
             ctx.stroke();
 
             ctx.fillStyle = "#64748b";
@@ -562,12 +603,12 @@ import Layout from "../layouts/Layout.astro";
             ctx.fillText(
               "Tunjukkan ID Card ini saat check-in & pengambilan konsumsi",
               300,
-              825
+              930
             );
 
             ctx.fillStyle = "#94a3b8";
             ctx.font = "bold 11px system-ui, -apple-system, sans-serif";
-            ctx.fillText("MUSLIM SCENE OFFICIAL • EVENT REGISTRATION", 300, 855);
+            ctx.fillText("MUSLIM SCENE OFFICIAL • EVENT REGISTRATION", 300, 960);
 
             // Trigger Download
             const link = document.createElement("a");
@@ -610,6 +651,11 @@ import Layout from "../layouts/Layout.astro";
 
         const anggotaList = Array.isArray(g.anggota) ? g.anggota : [];
         const kodeAkses = g.payment_token || "";
+        const kavlingLabel = g.non_kavling
+          ? "NON-KAVLING"
+          : Array.isArray(g.kavling) && g.kavling.length > 0
+            ? "KAVLING " + g.kavling.join(", ")
+            : "KAVLING MENYUSUL";
 
         // 1. Accordion Toggle
         container
@@ -644,7 +690,7 @@ import Layout from "../layouts/Layout.astro";
           const qrUrl = anggota.qr_token
             ? `${API_URL}/api/peserta/qr/${anggota.qr_token}`
             : "";
-          generateAndDownloadIdCard(anggota, kodeAkses, qrUrl, btn);
+          generateAndDownloadIdCard(anggota, kodeAkses, kavlingLabel, qrUrl, btn);
         };
 
         container.querySelectorAll(".btn-unduh-idcard").forEach((btn) => {
@@ -783,11 +829,24 @@ import Layout from "../layouts/Layout.astro";
 
                         <!-- Data Peserta -->
                         <div>
-                          <span class="inline-block px-2.5 py-0.5 bg-primary-50 text-primary-700 font-mono font-black text-xs rounded-md border border-primary-200">
+                          <span class="inline-block px-2.5 py-0.5 bg-primary-50 text-primary-700 font-mono font-black text-xs rounded-full border border-primary-200">
                             ${a.nomor_peserta || "-"}
+                          </span>
+                          <span class="inline-block px-2.5 py-0.5 bg-emerald-600 text-white font-black text-xs rounded-full">
+                            ${g.non_kavling ? "NON-KAVLING" : Array.isArray(g.kavling) && g.kavling.length > 0 ? "KAVLING " + g.kavling.join(", ") : "KAVLING MENYUSUL"}
                           </span>
                           <h4 class="text-base font-extrabold text-slate-900 mt-1.5 leading-tight">${a.nama}</h4>
                           <p class="text-[11px] text-slate-500 mt-0.5 font-medium">${detailsText}</p>
+                        </div>
+
+                        <!-- Box Riwayat Kesehatan -->
+                        <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-950">
+                          <span class="text-[9px] font-extrabold text-rose-700 uppercase tracking-wider block">
+                            RIWAYAT KESEHATAN
+                          </span>
+                          <span class="text-[11px] font-medium text-rose-900 block mt-0.5 leading-tight">
+                            ${(a.catatan_medis || "").trim() || "Tidak ada riwayat kesehatan yang dicatat"}
+                          </span>
                         </div>
 
                         <!-- Box Kode Akses (Untuk Input Manual Panitia) -->

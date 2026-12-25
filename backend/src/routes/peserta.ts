@@ -725,7 +725,6 @@ pesertaRoutes.post('/daftar-grup', async (c) => {
     jenis_kelamin: string;
     peran: string;
     usia: number | null;
-    ukuran_kaos: string | null;
     catatan_medis: string | null;
     is_gratis: number;
     makan_dicover: number;
@@ -762,7 +761,6 @@ pesertaRoutes.post('/daftar-grup', async (c) => {
       jenis_kelamin: m.jenis_kelamin,
       peran: defaultPeran,
       usia: usiaNum,
-      ukuran_kaos: (m.ukuran_kaos || '').trim() || null,
       catatan_medis: (m.catatan_medis || '').trim() || null,
       is_gratis: berbayar ? 0 : 1,
       makan_dicover: hargaBalita > 0 && usiaNum !== null && usiaNum <= 5 ? 1 : makanDicover ? 1 : 0,
@@ -851,8 +849,8 @@ pesertaRoutes.post('/daftar-grup', async (c) => {
       await db
         .prepare(
           `INSERT INTO anggota (
-            id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos, catatan_medis, is_gratis, makan_dicover, provinsi, kota
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, catatan_medis, is_gratis, makan_dicover, provinsi, kota
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           ang.id,
@@ -862,7 +860,6 @@ pesertaRoutes.post('/daftar-grup', async (c) => {
           ang.jenis_kelamin,
           ang.peran,
           ang.usia,
-          ang.ukuran_kaos,
           ang.catatan_medis,
           ang.is_gratis,
           ang.makan_dicover,
@@ -951,7 +948,7 @@ pesertaRoutes.get('/pembayaran/:token', async (c) => {
 
     // Ambil data anggota
     const anggotaRes = await db
-      .prepare(`SELECT id, nama, jenis_kelamin, peran, usia, ukuran_kaos, catatan_medis, is_gratis, qr_token, status_hadir, provinsi, kota FROM anggota WHERE grup_id = ? ORDER BY created_at ASC`)
+      .prepare(`SELECT id, nama, jenis_kelamin, peran, usia, catatan_medis, is_gratis, qr_token, status_hadir, provinsi, kota FROM anggota WHERE grup_id = ? ORDER BY created_at ASC`)
       .bind(grup.id)
       .all();
 
@@ -1537,7 +1534,6 @@ pesertaRoutes.post('/perubahan/:token/submit', async (c) => {
         jenis_kelamin: jenisKelamin,
         peran,
         usia,
-        ukuran_kaos: typeof m.ukuran_kaos === 'string' && m.ukuran_kaos.trim() ? m.ukuran_kaos.trim() : '-',
         catatan_medis: typeof m.catatan_medis === 'string' && m.catatan_medis.trim() ? m.catatan_medis.trim() : null,
         provinsi: typeof m.provinsi === 'string' && m.provinsi.trim() ? m.provinsi.trim() : grup.provinsi || null,
         kota: typeof m.kota === 'string' && m.kota.trim() ? m.kota.trim() : grup.kota || null,
@@ -1729,7 +1725,6 @@ pesertaRoutes.post('/perubahan/:token/submit', async (c) => {
         jenis_kelamin: v.jenis_kelamin,
         peran: v.peran,
         usia: v.usia,
-        ukuran_kaos: typeof m.ukuran_kaos === 'string' && m.ukuran_kaos.trim() ? m.ukuran_kaos.trim() : '-',
         catatan_medis: typeof m.catatan_medis === 'string' && m.catatan_medis.trim() ? m.catatan_medis.trim() : null,
         provinsi: typeof m.provinsi === 'string' && m.provinsi.trim() ? m.provinsi.trim() : grup.provinsi || null,
         kota: typeof m.kota === 'string' && m.kota.trim() ? m.kota.trim() : grup.kota || null,
@@ -2004,9 +1999,9 @@ pesertaRoutes.post('/perubahan/:token/submit', async (c) => {
           db
             .prepare(
               `INSERT INTO perubahan_items (
-                id, request_id, nama, jenis_kelamin, peran, usia, ukuran_kaos, catatan_medis,
+                id, request_id, nama, jenis_kelamin, peran, usia, catatan_medis,
                 provinsi, kota, is_gratis, makan_dicover, biaya
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
             .bind(
               item.id,
@@ -2015,7 +2010,6 @@ pesertaRoutes.post('/perubahan/:token/submit', async (c) => {
               item.jenis_kelamin,
               item.peran,
               item.usia,
-              item.ukuran_kaos,
               item.catatan_medis,
               item.provinsi,
               item.kota,

@@ -5,9 +5,9 @@ import { API_URL } from '../utils/api';
 
 const SESI_COLS: { id: string; short: string }[] = [
   { id: 'checkin', short: 'Check-in' },
-  { id: 'makan_sabtu_siang', short: 'Sbt Siang' },
-  { id: 'makan_sabtu_malam', short: 'Sbt Malam' },
-  { id: 'makan_ahad_pagi', short: 'Ahad Pagi' },
+  { id: 'makan_sabtu_siang', short: 'Makan Sabtu Siang' },
+  { id: 'makan_sabtu_malam', short: 'Makan Sabtu Malam' },
+  { id: 'makan_ahad_pagi', short: 'Makan Ahad Pagi' },
 ];
 
 function statusBayarBadge(status: string) {
@@ -101,25 +101,17 @@ export function RiwayatScan() {
       return;
     }
     const headers = [
-      'Nomor Peserta', 'Nama', 'Peran', 'Gender', 'Usia', 'Kategori', 'Grup', 'PIC',
-      'Status Bayar', 'Hadir', 'Check-in', 'Sbt Siang', 'Sbt Malam', 'Ahad Pagi', 'Catatan Medis',
+      'Nama Peserta', 'Nama PIC', 'Status Bayar',
+      'Check-in', 'Makan Sabtu Siang', 'Makan Sabtu Malam', 'Makan Ahad Pagi',
     ];
     const rows = data.map((d) => [
-      `"${d.nomor_peserta}"`,
       `"${(d.nama || '').replace(/"/g, '""')}"`,
-      `"${d.peran}"`,
-      `"${d.jenis_kelamin}"`,
-      d.usia ?? '',
-      `"${d.kategori_usia_label}"`,
-      `"${d.nomor_grup || d.grup_id}"`,
       `"${(d.pic_nama || '').replace(/"/g, '""')}"`,
       d.is_gratis ? 'Gratis' : statusBayarLabel(d.grup_status),
-      d.status_hadir === 'hadir' ? 'Hadir' : 'Belum',
       d.scan_sesi?.checkin ? 'Ya' : '-',
       d.scan_sesi?.makan_sabtu_siang ? 'Ya' : '-',
       d.scan_sesi?.makan_sabtu_malam ? 'Ya' : '-',
       d.scan_sesi?.makan_ahad_pagi ? 'Ya' : '-',
-      `"${(d.catatan_medis || '').replace(/"/g, '""')}"`,
     ]);
     const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -380,17 +372,10 @@ export function RiwayatScan() {
                 onClick={() => navigate(`/peserta/anggota/${d.id}`)}
                 className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-xs active:bg-slate-50 transition cursor-pointer"
               >
-                {/* Baris 1: ID Peserta - Nama/Nomor Grup (kiri) & Status Pembayaran (kanan) */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="inline-block text-[10px] font-mono font-black text-[#06305d] bg-[#06305d]/10 px-1.5 py-0.5 rounded truncate">
-                      {d.nomor_peserta}{d.nomor_grup ? ` - ${d.nomor_grup}` : d.pic_nama ? ` - ${d.pic_nama}` : ''}
-                    </span>
-                    {d.catatan_medis && (
-                      <span className="shrink-0 inline-block text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                        ⚠ Medis
-                      </span>
-                    )}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h4 className="font-bold text-slate-900 text-sm truncate">{d.nama}</h4>
+                    <p className="text-[11px] text-slate-500 truncate">PIC: {d.pic_nama || '-'}</p>
                   </div>
                   <span
                     className={`shrink-0 inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -399,14 +384,6 @@ export function RiwayatScan() {
                   >
                     {d.is_gratis ? 'Gratis' : statusBayarLabel(d.grup_status)}
                   </span>
-                </div>
-
-                {/* Baris 2: Nama Peserta (kiri) & Peran, JK, Usia, Kategori Usia (kanan) */}
-                <div className="flex items-baseline justify-between gap-3 mt-1.5">
-                  <h4 className="font-bold text-slate-900 text-sm truncate min-w-0 flex-1">{d.nama}</h4>
-                  <p className="text-[11px] text-slate-500 text-right shrink-0 max-w-[58%] leading-snug">
-                    {d.peran} • {d.jenis_kelamin} • {d.usia != null ? `${d.usia} th` : '-'} • {d.kategori_usia_label}
-                  </p>
                 </div>
 
                 {/* Baris 3: Status Check-in dan Makan (full kiri sampai kanan) */}
@@ -433,9 +410,8 @@ export function RiwayatScan() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <th className="py-3 px-4">Nomor</th>
-                    <th className="py-3 px-4">Nama / Peserta</th>
-                    <th className="py-3 px-4">Grup / PIC</th>
+                    <th className="py-3 px-4">Nama Peserta</th>
+                    <th className="py-3 px-4">Nama PIC</th>
                     <th className="py-3 px-4 text-center">Status Bayar</th>
                     {SESI_COLS.map((s) => (
                       <th key={s.id} className="py-3 px-2 text-center">{s.short}</th>
@@ -449,18 +425,8 @@ export function RiwayatScan() {
                       onClick={() => navigate(`/peserta/anggota/${d.id}`)}
                       className="hover:bg-slate-50/70 cursor-pointer transition"
                     >
-                      <td className="py-3 px-4 font-mono font-bold text-[#06305d] whitespace-nowrap">{d.nomor_peserta}</td>
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-slate-900">{d.nama}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {d.peran} • {d.jenis_kelamin} • {d.usia != null ? `${d.usia} th` : '-'} • {d.kategori_usia_label}
-                          {d.catatan_medis ? ' • ⚠ medis' : ''}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-slate-600">
-                        <div className="font-semibold">{d.nomor_grup || '-'}</div>
-                        <div className="text-[11px] text-slate-400">{d.pic_nama}</div>
-                      </td>
+                      <td className="py-3 px-4 font-bold text-slate-900">{d.nama}</td>
+                      <td className="py-3 px-4 text-slate-600">{d.pic_nama || '-'}</td>
                       <td className="py-3 px-4 text-center">
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${

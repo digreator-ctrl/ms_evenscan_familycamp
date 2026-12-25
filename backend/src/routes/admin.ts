@@ -485,7 +485,7 @@ adminRoutes.get('/grup', requirePermission('peserta'), async (c) => {
     const anggotaByGrup = new Map<string, any[]>();
     if (groups.length > 0) {
       const anggotaRes = await db
-        .prepare(`SELECT id, grup_id, nama, peran, jenis_kelamin, usia, ukuran_kaos, catatan_medis, is_gratis, qr_token, status_hadir FROM anggota ORDER BY created_at ASC`)
+        .prepare(`SELECT id, grup_id, nama, peran, jenis_kelamin, usia, catatan_medis, is_gratis, qr_token, status_hadir FROM anggota ORDER BY created_at ASC`)
         .all<any>();
       for (const a of anggotaRes.results || []) {
         const { grup_id, ...anggota } = a;
@@ -1309,7 +1309,6 @@ adminRoutes.get('/anggota', requirePermission('peserta'), async (c) => {
         a.peran,
         a.jenis_kelamin,
         a.usia,
-        a.ukuran_kaos,
         a.catatan_medis,
         a.is_gratis,
         a.makan_dicover,
@@ -1476,12 +1475,38 @@ adminRoutes.get('/anggota/:id', requirePermission('peserta'), async (c) => {
       .bind(id)
       .all<any>();
 
+    // Kavling tenda grup peserta ini
+    let kavling: string[] = [];
+    let nonKavling = false;
+    try {
+      await db.prepare(`CREATE TABLE IF NOT EXISTS kavling (
+        kode TEXT PRIMARY KEY, paket TEXT NOT NULL, nomor INTEGER NOT NULL,
+        grup_id TEXT, updated_by TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`).run();
+      const kavRes = await db.prepare(`SELECT kode FROM kavling WHERE grup_id = ? ORDER BY kode`).bind(anggota.grup_id).all<any>();
+      kavling = (kavRes.results || []).map((r: any) => r.kode);
+      const paketRes: any = await db.prepare(
+        `SELECT
+           (SELECT COALESCE(SUM(pa.qty),0) FROM pendaftaran_addons pa JOIN addon_items ai ON ai.id = pa.addon_id
+            WHERE pa.grup_id = ? AND ai.kategori = 'paket')
+           +
+           (SELECT COALESCE(SUM(oi.qty),0) FROM addon_order_items oi
+            JOIN addon_orders o ON o.id = oi.order_id
+            JOIN addon_items ai2 ON ai2.id = oi.addon_id
+            WHERE o.grup_id = ? AND o.status != 'ditolak' AND ai2.kategori = 'paket')
+           AS total`
+      ).bind(anggota.grup_id, anggota.grup_id).first();
+      nonKavling = !(paketRes?.total > 0);
+    } catch {}
+
     return c.json({
       data: {
         ...anggota,
         kategori_usia: getKategoriUsia(anggota.usia),
         kategori_usia_label: getKategoriUsiaLabel(anggota.usia),
         scan_log: scanLogRes.results || [],
+        kavling,
+        non_kavling: nonKavling,
       },
     });
   } catch (err: any) {
@@ -2810,10 +2835,10 @@ adminRoutes.patch('/perubahan-requests/:requestId/konfirmasi', requirePermission
           db
             .prepare(
               `INSERT INTO anggota (
-                id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos,
+                id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia,
                 catatan_medis, provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url,
                 sumber, sumber_perubahan_id, sumber_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'tambahan_link', ?, ?)`
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'tambahan_link', ?, ?)`
             )
             .bind(
               anggotaId,
@@ -2823,7 +2848,6 @@ adminRoutes.patch('/perubahan-requests/:requestId/konfirmasi', requirePermission
               item.jenis_kelamin,
               item.peran,
               item.usia,
-              item.ukuran_kaos,
               item.catatan_medis,
               item.provinsi,
               item.kota,
@@ -2892,10 +2916,10 @@ adminRoutes.patch('/perubahan-requests/:requestId/konfirmasi', requirePermission
             db
               .prepare(
                 `INSERT INTO anggota (
-                  id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos,
+                  id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia,
                   catatan_medis, provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url,
                   sumber, sumber_perubahan_id, sumber_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'tambahan_link', ?, ?)`
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'tambahan_link', ?, ?)`
               )
               .bind(
                 anggotaId,
@@ -2905,7 +2929,6 @@ adminRoutes.patch('/perubahan-requests/:requestId/konfirmasi', requirePermission
                 item.jenis_kelamin,
                 item.peran,
                 item.usia,
-                item.ukuran_kaos,
                 item.catatan_medis,
                 item.provinsi,
                 item.kota,

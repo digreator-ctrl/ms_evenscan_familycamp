@@ -9,7 +9,6 @@ interface Anggota {
   jenis_kelamin: string;
   peran: string;
   usia: number | null;
-  ukuran_kaos: string | null;
   catatan_medis: string | null;
   is_gratis: number;
   asal_jenis?: 'awal' | 'tambahan_link';
@@ -2450,8 +2449,7 @@ function DetailGrupView(props: {
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {a.jenis_kelamin} • {a.usia != null ? `${a.usia} th` : '-'}
-                      {a.ukuran_kaos ? ` • Kaos ${a.ukuran_kaos}` : ''}
-                    </p>
+                                          </p>
                     {a.catatan_medis?.trim() ? (
                       <p className="text-[11px] text-rose-700 font-medium mt-1 bg-rose-50 border border-rose-200/80 rounded-lg px-2 py-0.5 inline-block">
                         Riwayat Medis: {a.catatan_medis}

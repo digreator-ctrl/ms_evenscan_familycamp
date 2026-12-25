@@ -48,7 +48,6 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           jenis_kelamin TEXT NOT NULL CHECK(jenis_kelamin IN ('Ikhwan', 'Akhwat')),
           peran TEXT NOT NULL DEFAULT 'Peserta' CHECK(peran IN ('Ayah', 'Ibu', 'Suami', 'Istri', 'Anak', 'Kakek', 'Nenek', 'Paman', 'Bibi', 'Saudara Kandung', 'Sepupu', 'Peserta', 'Ketua Rombongan')),
           usia INTEGER,
-          ukuran_kaos TEXT,
           catatan_medis TEXT,
           provinsi TEXT,
           kota TEXT,
@@ -302,7 +301,6 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           jenis_kelamin TEXT NOT NULL CHECK(jenis_kelamin IN ('Ikhwan', 'Akhwat')),
           peran TEXT NOT NULL DEFAULT 'Peserta',
           usia INTEGER NOT NULL,
-          ukuran_kaos TEXT,
           catatan_medis TEXT,
           provinsi TEXT,
           kota TEXT,
@@ -519,7 +517,6 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
               jenis_kelamin TEXT NOT NULL CHECK(jenis_kelamin IN ('Ikhwan', 'Akhwat')),
               peran TEXT NOT NULL DEFAULT 'Peserta' CHECK(peran IN ('Ayah', 'Ibu', 'Suami', 'Istri', 'Anak', 'Kakek', 'Nenek', 'Paman', 'Bibi', 'Saudara Kandung', 'Sepupu', 'Peserta', 'Ketua Rombongan')),
               usia INTEGER,
-              ukuran_kaos TEXT,
               catatan_medis TEXT,
               provinsi TEXT,
               kota TEXT,
@@ -540,11 +537,11 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
           `),
           db.prepare(`
             INSERT INTO anggota_temp (
-              id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos, catatan_medis,
+              id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, catatan_medis,
               provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url, status_hadir, attended_at, created_at,
               sumber, sumber_perubahan_id, sumber_at, diubah_via_link_at, diubah_perubahan_id
             )
-            SELECT id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, ukuran_kaos, catatan_medis,
+            SELECT id, grup_id, nomor_peserta, nama, jenis_kelamin, peran, usia, catatan_medis,
               provinsi, kota, is_gratis, makan_dicover, qr_token, qr_code_url, status_hadir, attended_at, created_at,
               COALESCE(sumber, 'pendaftaran_awal'), sumber_perubahan_id, sumber_at, diubah_via_link_at, diubah_perubahan_id
             FROM anggota
@@ -559,6 +556,13 @@ export async function ensureFamilyCampTables(db: D1Database): Promise<void> {
       }
     } catch (migErr) {
       console.warn('[DB] Migrasi tabel anggota dilewati:', migErr);
+    }
+
+    // Ukuran kaos dihapus: tidak ada kaos pada acara ini
+    for (const tabel of ['anggota', 'perubahan_items']) {
+      try {
+        await db.prepare(`ALTER TABLE ${tabel} DROP COLUMN ukuran_kaos`).run();
+      } catch {}
     }
 
     // Seed awal item sewa (hanya jika belum ada). Setelah itu katalog sepenuhnya dikelola admin.

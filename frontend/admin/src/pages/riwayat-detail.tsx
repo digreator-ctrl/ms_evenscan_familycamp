@@ -25,7 +25,6 @@ interface AnggotaDetail {
   usia: number | null;
   kategori_usia: string;
   kategori_usia_label: string;
-  ukuran_kaos: string | null;
   catatan_medis: string | null;
   is_gratis: number;
   makan_dicover: number;
@@ -40,6 +39,8 @@ interface AnggotaDetail {
   grup_status: string;
   grup_total: number;
   scan_log: ScanLog[];
+  kavling: string[];
+  non_kavling: boolean;
 }
 
 function formatDateTime(dateStr?: string | null): string {
@@ -154,13 +155,23 @@ export function RiwayatDetail() {
                 <p className="font-bold text-slate-800 mt-0.5">{item.usia != null ? `${item.usia} tahun` : '-'}</p>
               </div>
               <div>
-                <span className="text-slate-400 font-medium">Ukuran Kaos:</span>
-                <p className="font-semibold text-slate-700 mt-0.5">{item.ukuran_kaos || '-'}</p>
-              </div>
-              <div>
                 <span className="text-slate-400 font-medium">Grup:</span>
                 <p className="font-semibold text-slate-700 mt-0.5">
                   {item.nomor_grup || item.grup_id} ({item.grup_tipe === 'keluarga' ? 'Keluarga' : 'Non-Keluarga'})
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-400 font-medium">Kavling Tenda:</span>
+                <p className="mt-0.5">
+                  {item.non_kavling ? (
+                    <span className="inline-block rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700">Non-Kavling (Tenda Sendiri)</span>
+                  ) : item.kavling?.length > 0 ? (
+                    item.kavling.map((kode) => (
+                      <span key={kode} className="mr-1 inline-block rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-black text-white">{kode}</span>
+                    ))
+                  ) : (
+                    <span className="font-semibold text-slate-500">Kavling menyusul (belum lunas)</span>
+                  )}
                 </p>
               </div>
               <div>

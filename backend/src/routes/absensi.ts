@@ -1024,7 +1024,7 @@ async function fetchGrupScanPayload(
   const [anggotaRes, scanLogRes] = await Promise.all([
     db
       .prepare(
-        `SELECT id, nomor_peserta, nama, peran, jenis_kelamin, usia, ukuran_kaos,
+        `SELECT id, nomor_peserta, nama, peran, jenis_kelamin, usia,
                 catatan_medis, is_gratis, makan_dicover, status_hadir, attended_at, qr_token
          FROM anggota
          WHERE grup_id = ?
@@ -1067,7 +1067,6 @@ async function fetchGrupScanPayload(
       usia: m.usia,
       kategori_usia: getKategoriUsia(m.usia),
       kategori_usia_label: getKategoriUsiaLabel(m.usia),
-      ukuran_kaos: m.ukuran_kaos,
       catatan_medis: m.catatan_medis,
       is_gratis: Boolean(m.is_gratis),
       makan_dicover: Boolean(m.makan_dicover),

@@ -1078,6 +1078,27 @@ async function fetchGrupScanPayload(
     };
   });
 
+  // Kavling tenda grup ini
+  let kavling: string[] = [];
+  let nonKavling = false;
+  try {
+    await pastikanTabelKavling(db);
+    const kavRes = await db.prepare(`SELECT kode FROM kavling WHERE grup_id = ? ORDER BY kode`).bind(grup.id).all<any>();
+    kavling = (kavRes.results || []).map((r: any) => r.kode);
+    const paketRes: any = await db.prepare(
+      `SELECT
+         (SELECT COALESCE(SUM(pa.qty),0) FROM pendaftaran_addons pa JOIN addon_items ai ON ai.id = pa.addon_id
+          WHERE pa.grup_id = ? AND ai.kategori = 'paket')
+         +
+         (SELECT COALESCE(SUM(oi.qty),0) FROM addon_order_items oi
+          JOIN addon_orders o ON o.id = oi.order_id
+          JOIN addon_items ai2 ON ai2.id = oi.addon_id
+          WHERE o.grup_id = ? AND o.status != 'ditolak' AND ai2.kategori = 'paket')
+         AS total`
+    ).bind(grup.id, grup.id).first();
+    nonKavling = !(paketRes?.total > 0);
+  } catch {}
+
   const namaGrup = `${grup.tipe === 'keluarga' ? 'Keluarga' : 'Grup'} ${grup.pic_nama}`;
   return {
     grup: {
@@ -1091,6 +1112,8 @@ async function fetchGrupScanPayload(
       jumlah_anggota: anggotaList.length,
     },
     scanned_anggota_id: scannedAnggotaId,
+    kavling,
+    non_kavling: nonKavling,
     anggota: anggotaList,
     sesi_tersedia: SESI_MAKAN.map((s) => ({ id: s.id, label: s.label })),
   };

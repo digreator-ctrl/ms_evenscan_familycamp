@@ -473,7 +473,7 @@ export function ScannerGrup() {
 
               {/* Pemilih 3 Jadwal Makan (Terpisah) saat di Tab Makan */}
               {activeTab === 'makan' && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs space-y-2">
+                <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs space-y-2 min-h-[148px] flex flex-col justify-center">
                   <div className="flex items-center justify-between px-0.5">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       Pilih Jadwal Makan
@@ -517,6 +517,39 @@ export function ScannerGrup() {
                 </div>
               )}
             </section>
+
+            {/* Penunjuk Kavling (tab Check-in): dibaca petugas untuk mengarahkan peserta */}
+            {activeTab === 'checkin' && (
+              <section className="rounded-2xl bg-emerald-600 text-white p-4 shadow-xs text-center space-y-1 min-h-[148px] flex flex-col items-center justify-center">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-100">
+                  Arahkan peserta ke
+                </p>
+                {data.non_kavling ? (
+                  <>
+                    <p className="text-2xl sm:text-3xl font-black leading-tight">AREA NON-KAVLING</p>
+                    <p className="text-xs font-semibold text-emerald-50">
+                      Grup ini bawa tenda sendiri. Arahkan ke area khusus non-kavling, bukan area kavling sewa.
+                    </p>
+                  </>
+                ) : data.kavling && data.kavling.length > 0 ? (
+                  <>
+                    <p className="text-3xl sm:text-4xl font-black leading-tight tracking-wide">
+                      KAVLING {data.kavling.join(' & ')}
+                    </p>
+                    <p className="text-xs font-semibold text-emerald-50">
+                      Sampaikan ke peserta: "Silakan menuju Kavling {data.kavling.join(' dan ')}, cari label nomor kavlingnya di area tenda Paket {data.kavling[0].charAt(0)}."
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-2xl sm:text-3xl font-black leading-tight">KAVLING MENYUSUL</p>
+                    <p className="text-xs font-semibold text-emerald-50">
+                      Nomor kavling belum terbentuk. Minta peserta menunggu, lalu hubungi panitia kavling.
+                    </p>
+                  </>
+                )}
+              </section>
+            )}
 
             {/* Feedback Banner Hasil Simpan / Undo */}
             {feedback && (

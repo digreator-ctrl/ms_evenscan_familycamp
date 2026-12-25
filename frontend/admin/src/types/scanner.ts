@@ -29,7 +29,6 @@ export interface GrupAnggotaItem {
   usia: number | null;
   kategori_usia: string;
   kategori_usia_label: string;
-  ukuran_kaos?: string | null;
   catatan_medis?: string | null;
   is_gratis: boolean;
   makan_dicover: boolean;
@@ -52,6 +51,8 @@ export interface GrupScanPayload {
     jumlah_anggota: number;
   };
   scanned_anggota_id: string | null;
+  kavling?: string[];
+  non_kavling?: boolean;
   anggota: GrupAnggotaItem[];
   sesi_tersedia?: { id: string; label: string }[];
 }

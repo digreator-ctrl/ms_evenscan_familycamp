@@ -1395,11 +1395,13 @@ adminRoutes.get('/anggota', requirePermission('peserta'), async (c) => {
     // Enrich data dengan kategori_usia_label + status scan per sesi
     const ids = data.map((a: any) => a.id);
     const scanByAnggota: Record<string, Record<string, boolean>> = {};
-    if (ids.length > 0) {
-      const placeholders = ids.map(() => '?').join(',');
+    // D1 membatasi 100 variabel per query, jadi pecah per 90 id
+    for (let i = 0; i < ids.length; i += 90) {
+      const chunk = ids.slice(i, i + 90);
+      const placeholders = chunk.map(() => '?').join(',');
       const scanRes = await db
         .prepare(`SELECT anggota_id, sesi FROM scan_log WHERE anggota_id IN (${placeholders})`)
-        .bind(...ids)
+        .bind(...chunk)
         .all<any>();
       for (const row of scanRes.results || []) {
         if (!scanByAnggota[row.anggota_id]) scanByAnggota[row.anggota_id] = {};

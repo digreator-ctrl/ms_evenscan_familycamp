@@ -1,7 +1,7 @@
 ---
 import Logo from './Logo.astro';
 
-const currentPath = Astro.url.pathname;
+const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
 const isActive = (path: string) =>
   currentPath === path
     ? 'text-primary-800 font-bold bg-primary-50 px-2.5 sm:px-3.5 py-1.5 rounded-lg border border-primary-200/80 shadow-xs'
@@ -23,13 +23,16 @@ const isActive = (path: string) =>
       </div>
     </a>
 
-    <!-- Navigation Tabs (Beranda & Cek Status - Teks Saja Tanpa Ikon untuk Desktop & Mobile) -->
+    <!-- Navigation Tabs (Beranda, Cek Status & Feedback - Teks Saja Tanpa Ikon untuk Desktop & Mobile) -->
     <nav class="flex items-center gap-1.5 sm:gap-2 text-xs">
       <a href="/" class={isActive('/')}>
         Beranda
       </a>
       <a href="/status" class={isActive('/status')}>
         Cek Status
+      </a>
+      <a href="/feedback" class={isActive('/feedback')}>
+        Feedback
       </a>
     </nav>
   </div>

@@ -1,0 +1,230 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Feedback Peserta - Muslim Scene">
+  <section class="py-12 sm:py-16">
+    <div class="max-w-2xl mx-auto px-4 space-y-6">
+      <div class="text-center">
+        <span class="inline-block px-3 py-1 bg-primary-100 text-primary-800 text-xs font-bold rounded-full uppercase tracking-wider mb-2">Family Camp</span>
+        <h1 class="text-3xl font-black text-slate-900 tracking-tight">Feedback Peserta</h1>
+        <p class="text-sm text-slate-500 mt-2 max-w-md mx-auto">
+          Setiap anggota berhak menyampaikan kesan dan saran. Isian Anda hanya
+          dibaca panitia, tidak ditampilkan ke peserta lain, termasuk anggota
+          grup Anda sendiri.
+        </p>
+      </div>
+
+      <!-- Pop-up Toast Alert (sama seperti Cek Status) -->
+      <div
+        id="toastAlert"
+        class="fixed top-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-slate-900/95 text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-slate-700/80 backdrop-blur-md transition-all duration-300 opacity-0 pointer-events-none -translate-y-4 max-w-sm w-[90%]"
+        role="alert"
+        aria-live="assertive"
+      >
+        <div class="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0 text-base font-bold">
+          ⚠️
+        </div>
+        <div class="flex-1">
+          <p class="text-xs font-bold text-white" id="toastTitle">Kolom Wajib Diisi</p>
+          <p class="text-[11px] text-slate-300 mt-0.5 leading-snug" id="toastMessage">
+            Masukkan kode akses / token pembayaran / nomor WhatsApp PIC Anda.
+          </p>
+        </div>
+      </div>
+
+      <div id="langkahKode" class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">Kode Akses Grup / Nomor WhatsApp PIC</label>
+          <input id="inputKode" type="text" placeholder="Contoh: ahmad1234 atau 081234567890"
+            class="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm font-mono focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 outline-none" />
+          <p class="text-[11px] text-slate-400 mt-1.5">Kode akses tercetak di ID Card: nama depan PIC + 4 digit terakhir nomor WA PIC.</p>
+        </div>
+        <button id="btnKode" class="w-full bg-[#06305d] hover:bg-[#0a4583] text-white font-bold text-sm rounded-xl py-3 transition">Lanjut, Pilih Nama Saya</button>
+        <p id="errorKode" class="hidden text-xs font-semibold text-rose-600"></p>
+      </div>
+
+      <div id="langkahNama" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-4">
+        <div>
+          <h2 class="font-black text-slate-900">Siapa nama Anda?</h2>
+          <p id="infoGrup" class="text-xs text-slate-500 mt-1"></p>
+        </div>
+        <div id="daftarAnggota" class="space-y-2"></div>
+        <button id="btnKembaliKode" class="text-xs font-bold text-slate-500 hover:text-slate-800">← Ganti kode akses</button>
+      </div>
+
+      <form id="langkahForm" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-6">
+        <div>
+          <h2 class="font-black text-slate-900">Feedback dari <span id="namaSaya"></span></h2>
+          <p class="text-xs text-slate-500 mt-1">Beri bintang 1 sampai 5 untuk tiap aspek. Semua bintang wajib diisi.</p>
+        </div>
+        <div id="aspekList" class="space-y-4"></div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">Kesan paling berkesan</label>
+          <textarea id="kesan" rows="3" maxlength="2000" placeholder="Ceritakan kesan Anda selama Family Camp..."
+            class="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary-600"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">Saran perbaikan</label>
+          <textarea id="saran" rows="3" maxlength="2000" placeholder="Apa yang perlu diperbaiki untuk kegiatan berikutnya..."
+            class="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary-600"></textarea>
+        </div>
+        <p id="errorForm" class="hidden text-xs font-semibold text-rose-600"></p>
+        <button id="btnKirim" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl py-3 transition">Kirim Feedback</button>
+        <button id="btnKembaliNama" type="button" class="w-full text-xs font-bold text-slate-500 hover:text-slate-800">← Kembali pilih nama</button>
+      </form>
+
+      <div id="langkahSelesai" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-8 text-center space-y-3">
+        <p class="text-4xl">🌿</p>
+        <h2 class="font-black text-emerald-900 text-lg">Jazakumullah khairan</h2>
+        <p class="text-sm text-emerald-800">Feedback Anda sudah kami terima dan hanya dibaca panitia. Semoga menjadi bahan perbaikan kegiatan berikutnya.</p>
+        <button id="btnLain" class="text-xs font-bold text-emerald-700 underline">Isi untuk anggota lain</button>
+      </div>
+    </div>
+  </section>
+</Layout>
+
+<script>
+(() => {
+  const API_URL = import.meta.env.PUBLIC_API_URL || "http://localhost:8787";
+  const ASPEK = [
+    ["rating_acara", "Acara / Materi"],
+    ["rating_konsumsi", "Konsumsi"],
+    ["rating_tenda", "Tenda & Kavling"],
+    ["rating_panitia", "Panitia"],
+    ["rating_fasilitas", "Kebersihan & Fasilitas"],
+  ];
+  let kode = "";
+  let anggotaSaya = null;
+  let ratings = {};
+  let wajibMerah = false;
+  const $ = (id) => document.getElementById(id);
+  let toastTimer = null;
+  function showToast(message, title = "Kolom Wajib Diisi") {
+    const toast = $("toastAlert");
+    if (!toast) return;
+    $("toastTitle").textContent = title;
+    $("toastMessage").textContent = message;
+    toast.classList.remove("opacity-0", "pointer-events-none", "-translate-y-4");
+    toast.classList.add("opacity-100", "translate-y-0");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toast.classList.remove("opacity-100", "translate-y-0");
+      toast.classList.add("opacity-0", "pointer-events-none", "-translate-y-4");
+    }, 3000);
+  }
+  const tampil = (id) => {
+    ["langkahKode", "langkahNama", "langkahForm", "langkahSelesai"].forEach((x) =>
+      $(x).classList.toggle("hidden", x !== id));
+  };
+  function gambarBintang() {
+    $("aspekList").innerHTML = ASPEK.map(([key, label]) => {
+      const merah = wajibMerah && !ratings[key];
+      return `
+      <div class="flex items-center justify-between gap-3 rounded-xl px-3 py-2 -mx-3 ${merah ? "border-2 border-rose-500" : "border-2 border-transparent"}">
+        <span class="text-sm font-semibold text-slate-700">${label}</span>
+        <span class="flex gap-1">${[1,2,3,4,5].map((n) => `
+          <button type="button" data-aspek="${key}" data-nilai="${n}"
+            class="bintang text-3xl leading-none ${ratings[key] >= n ? "text-amber-400" : "text-slate-300"}">★</button>`).join("")}
+        </span>
+      </div>`;
+    }).join("");
+    document.querySelectorAll(".bintang").forEach((b) =>
+      b.addEventListener("click", () => {
+        const key = b.dataset.aspek, nilai = Number(b.dataset.nilai);
+        ratings[key] = ratings[key] === nilai ? null : nilai;
+        gambarBintang();
+      }));
+  }
+
+  $("btnKode").addEventListener("click", async () => {
+    kode = $("inputKode").value.trim();
+    const err = $("errorKode");
+    err.classList.add("hidden");
+    if (!kode) {
+      showToast("Masukkan kode akses / token pembayaran / nomor WhatsApp PIC Anda.");
+      $("inputKode").focus();
+      return;
+    }
+    $("btnKode").textContent = "Memuat...";
+    try {
+      const res = await fetch(`${API_URL}/api/peserta/feedback/anggota?kode=${encodeURIComponent(kode)}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Data tidak ditemukan.");
+      $("infoGrup").textContent = `${json.grup.nomor_grup || ""} • PIC ${json.grup.pic_nama}. Ketuk nama Anda sendiri.`;
+      $("daftarAnggota").innerHTML = json.anggota.map((a) => `
+        <button type="button" data-id="${a.id}" data-nama="${a.nama.replace(/"/g, "")}"
+          class="anggota-btn w-full flex items-center justify-between gap-3 border border-slate-200 hover:border-[#06305d] rounded-xl px-4 py-3 text-left transition">
+          <span>
+            <span class="block text-sm font-bold text-slate-800">${a.nama}</span>
+            <span class="block text-[11px] text-slate-400">${a.nomor_peserta || ""} • ${a.peran || ""}${a.usia != null ? " • " + a.usia + " th" : ""}</span>
+          </span>
+          ${a.sudah_feedback ? '<span class="shrink-0 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full px-2 py-0.5">Sudah mengisi</span>' : ""}
+        </button>`).join("");
+      document.querySelectorAll(".anggota-btn").forEach((b) =>
+        b.addEventListener("click", () => pilihAnggota(b.dataset.id, b.dataset.nama)));
+      tampil("langkahNama");
+    } catch (e) {
+      err.textContent = e.message;
+      err.classList.remove("hidden");
+    } finally {
+      $("btnKode").textContent = "Lanjut, Pilih Nama Saya";
+    }
+  });
+
+  async function pilihAnggota(id, nama) {
+    anggotaSaya = { id, nama };
+    ratings = {}; wajibMerah = false;
+    $("kesan").value = ""; $("saran").value = "";
+    try {
+      const res = await fetch(`${API_URL}/api/peserta/feedback/saya?kode=${encodeURIComponent(kode)}&anggota_id=${encodeURIComponent(id)}`);
+      const json = await res.json();
+      if (res.ok && json.feedback) {
+        const f = json.feedback;
+        ASPEK.forEach(([key]) => { ratings[key] = f[key]; });
+        $("kesan").value = f.kesan || "";
+        $("saran").value = f.saran || "";
+      }
+    } catch {}
+    $("namaSaya").textContent = nama;
+    gambarBintang();
+    tampil("langkahForm");
+  }
+
+  $("langkahForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = $("errorForm");
+    err.classList.add("hidden");
+    if (ASPEK.some(([key]) => !ratings[key])) {
+      wajibMerah = true;
+      gambarBintang();
+      document.querySelector(".border-rose-500")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    $("btnKirim").textContent = "Mengirim...";
+    try {
+      const res = await fetch(`${API_URL}/api/peserta/feedback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kode, anggota_id: anggotaSaya.id, ...ratings,
+          kesan: $("kesan").value, saran: $("saran").value,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Gagal mengirim.");
+      tampil("langkahSelesai");
+    } catch (e2) {
+      err.textContent = e2.message;
+      err.classList.remove("hidden");
+    } finally {
+      $("btnKirim").textContent = "Kirim Feedback";
+    }
+  });
+
+  $("btnKembaliKode").addEventListener("click", () => tampil("langkahKode"));
+  $("btnKembaliNama").addEventListener("click", () => $("btnKode").click());
+  $("btnLain").addEventListener("click", () => $("btnKode").click());
+  gambarBintang();
+})();
+</script>

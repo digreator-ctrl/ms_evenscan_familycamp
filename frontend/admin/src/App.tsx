@@ -143,6 +143,7 @@ function App() {
                   </PermissionGuard>
                 }
               />
+              <Route path="/feedback" element={<Navigate to="/peserta?tab=feedback" replace />} />
               {/* Redirect rute lama */}
               <Route path="/verifikasi" element={<Navigate to="/peserta" replace />} />
               <Route path="/riwayat-scan" element={<Navigate to="/peserta?tab=individu" replace />} />

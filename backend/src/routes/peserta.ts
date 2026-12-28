@@ -2228,6 +2228,107 @@ pesertaRoutes.get('/status-grup', async (c) => {
   }
 });
 
+
+// ===== Feedback peserta per anggota =====
+// Anonim antar peserta, panitia tahu siapa. Satu anggota satu isian.
+async function pastikanTabelFeedback(db: any) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS feedback_peserta (
+    anggota_id TEXT PRIMARY KEY,
+    grup_id TEXT NOT NULL,
+    rating_acara INTEGER, rating_konsumsi INTEGER, rating_tenda INTEGER,
+    rating_panitia INTEGER, rating_fasilitas INTEGER,
+    kesan TEXT, saran TEXT, ikut_lagi TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`).run();
+}
+async function cariGrupFeedback(db: any, kode: string) {
+  const k = (kode || '').trim();
+  if (!k) return null;
+  let g = await db.prepare(`SELECT id, nomor_grup, pic_nama FROM pendaftaran_grup WHERE payment_token = ?`).bind(k).first<any>();
+  if (!g) {
+    const v = getPhoneVariants(k);
+    if (v[0].length >= 10) {
+      g = await db.prepare(`SELECT id, nomor_grup, pic_nama FROM pendaftaran_grup WHERE pic_whatsapp = ? OR pic_whatsapp = ? ORDER BY created_at DESC`).bind(v[0], v[1]).first<any>();
+    }
+  }
+  return g || null;
+}
+
+pesertaRoutes.get('/feedback/anggota', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+  try {
+    await pastikanTabelFeedback(db);
+    const grup = await cariGrupFeedback(db, c.req.query('kode') || '');
+    if (!grup) return c.json({ error: 'Kode akses / nomor WA PIC tidak ditemukan.' }, 404);
+    const res = await db.prepare(
+      `SELECT a.id, a.nomor_peserta, a.nama, a.peran, a.usia,
+              CASE WHEN f.anggota_id IS NULL THEN 0 ELSE 1 END AS sudah_feedback
+       FROM anggota a LEFT JOIN feedback_peserta f ON f.anggota_id = a.id
+       WHERE a.grup_id = ? ORDER BY a.nomor_peserta ASC`
+    ).bind(grup.id).all<any>();
+    return c.json({ success: true, grup, anggota: res.results || [] });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal memuat data: ' + err.message }, 500);
+  }
+});
+
+pesertaRoutes.get('/feedback/saya', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+  try {
+    await pastikanTabelFeedback(db);
+    const grup = await cariGrupFeedback(db, c.req.query('kode') || '');
+    if (!grup) return c.json({ error: 'Kode akses tidak ditemukan.' }, 404);
+    const anggotaId = c.req.query('anggota_id') || '';
+    const anggota = await db.prepare(`SELECT id, nama FROM anggota WHERE id = ? AND grup_id = ?`).bind(anggotaId, grup.id).first<any>();
+    if (!anggota) return c.json({ error: 'Anggota tidak ditemukan di grup ini.' }, 404);
+    const fb = await db.prepare(`SELECT * FROM feedback_peserta WHERE anggota_id = ?`).bind(anggotaId).first<any>();
+    return c.json({ success: true, anggota, feedback: fb || null });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal memuat feedback: ' + err.message }, 500);
+  }
+});
+
+pesertaRoutes.post('/feedback', async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+  try {
+    await pastikanTabelFeedback(db);
+    const body: any = await c.req.json().catch(() => ({}));
+    const grup = await cariGrupFeedback(db, body.kode || '');
+    if (!grup) return c.json({ error: 'Kode akses / nomor WA PIC tidak ditemukan.' }, 404);
+    const anggota = await db.prepare(`SELECT id, nama FROM anggota WHERE id = ? AND grup_id = ?`).bind(body.anggota_id || '', grup.id).first<any>();
+    if (!anggota) return c.json({ error: 'Anggota tidak ditemukan di grup ini.' }, 404);
+    const rating = (v: any) => {
+      const n = Number(v);
+      return Number.isInteger(n) && n >= 1 && n <= 5 ? n : null;
+    };
+    const kesan = String(body.kesan || '').trim().slice(0, 2000);
+    const saran = String(body.saran || '').trim().slice(0, 2000);
+    const wajib = ['rating_acara','rating_konsumsi','rating_tenda','rating_panitia','rating_fasilitas'];
+    if (wajib.some((k) => rating(body[k]) === null)) {
+      return c.json({ error: 'Semua bintang wajib diisi, nilai 1 sampai 5 untuk tiap aspek.' }, 400);
+    }
+    const ikut = null;
+    await db.prepare(
+      `INSERT INTO feedback_peserta (anggota_id, grup_id, rating_acara, rating_konsumsi, rating_tenda, rating_panitia, rating_fasilitas, kesan, saran, ikut_lagi, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+       ON CONFLICT(anggota_id) DO UPDATE SET
+         rating_acara=excluded.rating_acara, rating_konsumsi=excluded.rating_konsumsi,
+         rating_tenda=excluded.rating_tenda, rating_panitia=excluded.rating_panitia,
+         rating_fasilitas=excluded.rating_fasilitas, kesan=excluded.kesan,
+         saran=excluded.saran, ikut_lagi=excluded.ikut_lagi, updated_at=CURRENT_TIMESTAMP`
+    ).bind(anggota.id, grup.id, rating(body.rating_acara), rating(body.rating_konsumsi),
+      rating(body.rating_tenda), rating(body.rating_panitia), rating(body.rating_fasilitas),
+      kesan || null, saran || null, ikut).run();
+    return c.json({ success: true, message: 'Feedback tersimpan. Terima kasih.' });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal menyimpan feedback: ' + err.message }, 500);
+  }
+});
+
 /**
  * GET /api/peserta/:id
  * Detail data pendaftar legacy by ID (Diposisikan di paling bawah agar tidak memotong rute spesifik)

@@ -3309,3 +3309,71 @@ adminRoutes.delete('/perubahan-requests/:requestId', requirePermission('peserta'
   }
 });
 
+
+/**
+ * GET /api/admin/feedback
+ * Rekap feedback peserta per anggota (panitia tahu siapa, peserta tidak saling tahu)
+ */
+adminRoutes.get('/feedback', requirePermission('peserta'), async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ error: 'Database tidak terhubung' }, 500);
+  try {
+    await db.prepare(`CREATE TABLE IF NOT EXISTS feedback_peserta (
+      anggota_id TEXT PRIMARY KEY, grup_id TEXT NOT NULL,
+      rating_acara INTEGER, rating_konsumsi INTEGER, rating_tenda INTEGER,
+      rating_panitia INTEGER, rating_fasilitas INTEGER,
+      kesan TEXT, saran TEXT, ikut_lagi TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`).run();
+    const res = await db.prepare(
+      `SELECT f.*, a.nama, a.nomor_peserta, a.peran, a.usia,
+              g.nomor_grup, g.pic_nama,
+              (SELECT GROUP_CONCAT(k.kode, ', ') FROM kavling k WHERE k.grup_id = g.id) AS kavling
+       FROM feedback_peserta f
+       JOIN anggota a ON a.id = f.anggota_id
+       JOIN pendaftaran_grup g ON g.id = f.grup_id
+       ORDER BY f.updated_at DESC`
+    ).all<any>();
+    const data = res.results || [];
+    const totalAnggota: any = await db.prepare(
+      `SELECT COUNT(*) AS total FROM anggota a JOIN pendaftaran_grup g ON g.id = a.grup_id
+       WHERE g.status NOT IN ('draft','ditolak')`
+    ).first();
+    const rata = (key: string) => {
+      const vals = data.map((d: any) => d[key]).filter((v: any) => v != null);
+      return vals.length ? Math.round((vals.reduce((a: number, b: number) => a + b, 0) / vals.length) * 10) / 10 : null;
+    };
+    const belumRes = await db.prepare(
+      `SELECT a.id, a.nama, a.nomor_peserta, a.peran, a.usia,
+              g.nomor_grup, g.pic_nama, g.pic_whatsapp,
+              (SELECT GROUP_CONCAT(k.kode, ', ') FROM kavling k WHERE k.grup_id = g.id) AS kavling
+       FROM anggota a
+       JOIN pendaftaran_grup g ON g.id = a.grup_id
+       LEFT JOIN feedback_peserta f ON f.anggota_id = a.id
+       WHERE f.anggota_id IS NULL AND g.status NOT IN ('draft','ditolak')
+       ORDER BY g.nomor_grup ASC, a.nomor_peserta ASC`
+    ).all<any>();
+    return c.json({
+      success: true,
+      data,
+      belum: belumRes.results || [],
+      ringkasan: {
+        total_feedback: data.length,
+        total_anggota: totalAnggota?.total || 0,
+        rating_acara: rata('rating_acara'),
+        rating_konsumsi: rata('rating_konsumsi'),
+        rating_tenda: rata('rating_tenda'),
+        rating_panitia: rata('rating_panitia'),
+        rating_fasilitas: rata('rating_fasilitas'),
+        ikut_lagi: {
+          ya: data.filter((d: any) => d.ikut_lagi === 'ya').length,
+          mungkin: data.filter((d: any) => d.ikut_lagi === 'mungkin').length,
+          tidak: data.filter((d: any) => d.ikut_lagi === 'tidak').length,
+        },
+      },
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Gagal memuat feedback: ' + err.message }, 500);
+  }
+});
